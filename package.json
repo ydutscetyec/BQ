@@ -1,0 +1,17 @@
+{
+  "name": "barbershop-queue",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Barbershop queue management system - prototype v1",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/engine.test.mjs"
+  },
+  "dependencies": {
+    "express": "^4.22.3"
+  }
+}
