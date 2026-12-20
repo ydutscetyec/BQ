@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barbershop Queue — Admin Dashboard</title>
+<link rel="stylesheet" href="css/styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>💈</text></svg>">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="pole">💈</span>
+    <div>
+      <h1 id="shopName">Barbershop</h1>
+      <span class="sub">Queue management · prototype v1</span>
+    </div>
+  </div>
+
+  <div class="clockbox">
+    <div class="clock" id="clock">09:00 AM</div>
+    <div class="clock-meta"><span id="openBadge" class="badge">OPEN</span><span id="hoursLabel" class="muted"></span></div>
+  </div>
+
+  <div class="speeds" id="speeds" role="group" aria-label="Simulation speed"></div>
+
+  <div class="jumps">
+    <button class="btn ghost sm" data-jump="5">+5m</button>
+    <button class="btn ghost sm" data-jump="15">+15m</button>
+    <button class="btn ghost sm" data-jump="60">+1h</button>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="topactions">
+    <label class="toggle" title="Simulated barbers finish haircuts and start the next customer on their own">
+      <input type="checkbox" id="autoServe" checked><span>Auto-serve</span>
+    </label>
+    <label class="toggle" title="Randomly generate walk-in customers">
+      <input type="checkbox" id="autoWalkins"><span>Auto walk-ins</span>
+    </label>
+    <button class="btn ghost sm" id="btnSettings">Settings</button>
+    <button class="btn danger sm" id="btnReset">Reset</button>
+  </div>
+</header>
+
+<main class="layout">
+
+  <!-- ------------------------------------------------ LEFT: register + main -->
+  <section class="col col-left">
+    <div class="card">
+      <h2>Register customer</h2>
+      <form id="registerForm" autocomplete="off">
+        <label>Name
+          <input type="text" name="name" placeholder="Customer name" required>
+        </label>
+        <label>Phone <span class="muted">(optional)</span>
+          <input type="tel" name="phone" placeholder="09xx xxx xxxx">
+          <small class="hint">No phone? The customer is called by queue number.</small>
+        </label>
+        <label>Barber
+          <select name="preference" id="prefSelect"></select>
+        </label>
+        <div class="deposit-row" id="depositRow" hidden>
+          <label class="inline"><input type="checkbox" name="depositPaid"> Deposit paid</label>
+          <span class="muted" id="depositAmountLabel"></span>
+        </div>
+        <label class="inline" id="overrideRow" hidden>
+          <input type="checkbox" name="override"> Override capacity limit
+        </label>
+        <p class="warn" id="capacityWarn" hidden></p>
+        <button class="btn primary" type="submit">Add to queue</button>
+      </form>
+    </div>
+
+    <div class="card grow">
+      <h2>Main queue <span class="pill" id="mainCount">0</span></h2>
+      <p class="muted small">Everyone waiting. Customers who asked for a specific barber sit in that barber's queue as well.</p>
+      <div class="list" id="mainQueue"></div>
+    </div>
+  </section>
+
+  <!-- --------------------------------------------------- CENTER: barbers -->
+  <section class="col col-center">
+    <div class="section-head">
+      <h2>Barbers</h2>
+      <div class="capacity" id="capacityBox"></div>
+    </div>
+    <div class="barbers" id="barbers"></div>
+  </section>
+
+  <!-- ------------------------------------------------- RIGHT: late + log -->
+  <section class="col col-right">
+    <div class="card">
+      <h2>Late customers <span class="pill warnpill" id="lateCount">0</span></h2>
+      <p class="muted small">Turn arrived, customer absent. Grace period running.</p>
+      <div class="list" id="lateList"></div>
+    </div>
+
+    <div class="card grow">
+      <h2>Activity log</h2>
+      <div class="logfilter" id="logFilter"></div>
+      <div class="log" id="log"></div>
+    </div>
+  </section>
+
+</main>
+
+<!-- ------------------------------------------------------------- Dialogs -->
+<dialog id="settingsDialog" class="dlg">
+  <form method="dialog" id="settingsForm">
+    <h2>Settings</h2>
+    <p class="muted small">All business rules live here. Nothing is hardcoded in the queue logic.</p>
+
+    <fieldset>
+      <legend>Shop</legend>
+      <label>Shop name <input name="shopName" type="text"></label>
+      <div class="grid2">
+        <label>Opens <input name="openMinute" type="time" step="60"></label>
+        <label>Closes <input name="closeMinute" type="time" step="60"></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Barbers</legend>
+      <div id="barberEditor" class="barber-editor"></div>
+      <button type="button" class="btn ghost sm" id="btnAddBarber">+ Add barber</button>
+    </fieldset>
+
+    <fieldset>
+      <legend>Service &amp; queue</legend>
+      <div class="grid2">
+        <label>Average haircut (min) <input name="avgServiceMinutes" type="number" min="5" max="180"></label>
+        <label>Service spread ± (min) <input name="serviceVarianceMinutes" type="number" min="0" max="60"></label>
+        <label>Grace period (min) <input name="gracePeriodMinutes" type="number" min="0" max="120"></label>
+        <label>When grace expires
+          <select name="expiredDestination">
+            <option value="back-of-own-queue">Back of their barber's queue</option>
+            <option value="back-of-main-any">Back of main queue (preference reset)</option>
+          </select>
+        </label>
+      </div>
+      <label class="inline"><input type="checkbox" name="reassignNextOnBarberPause"> Reclaim an un-notified next customer when a barber pauses</label>
+      <label class="inline"><input type="checkbox" name="autoStartWhenPresent"> Start the haircut automatically once the customer is present</label>
+      <label class="inline"><input type="checkbox" name="sim.autoServe"> Simulated barbers work on their own (auto-serve)</label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Notification</legend>
+      <label class="inline"><input type="checkbox" name="autoCallOnNext"> Call automatically when a customer becomes next</label>
+      <div class="grid2">
+        <label>Ring time (min) <input name="callRingMinutes" type="number" min="0" max="10" step="0.5"></label>
+        <label>Automatic retries <input name="maxAutoCallAttempts" type="number" min="0" max="5"></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Deposit</legend>
+      <label class="inline"><input type="checkbox" name="depositEnabled"> Require a deposit</label>
+      <div class="grid2">
+        <label>Amount <input name="depositAmount" type="number" min="0" step="10"></label>
+        <label class="inline"><input type="checkbox" name="depositRequiredForPreferredBarber"> Only when a specific barber is requested</label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Capacity</legend>
+      <label class="inline"><input type="checkbox" name="enforceCapacityLimit"> Block registrations when the day is full</label>
+      <div class="grid2">
+        <label>Break budget per barber (min) <input name="breakMinutesPerBarber" type="number" min="0" max="480"></label>
+        <label>Safety margin (slots) <input name="capacitySafetyMargin" type="number" min="0" max="20"></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Simulation</legend>
+      <div class="grid2">
+        <label>Call answered chance <input name="sim.callAnsweredChance" type="number" min="0" max="1" step="0.05"></label>
+        <label>No-answer chance <input name="sim.callNoAnswerChance" type="number" min="0" max="1" step="0.05"></label>
+        <label>Return delay min (min) <input name="sim.returnDelayMinMinutes" type="number" min="0" max="60"></label>
+        <label>Return delay max (min) <input name="sim.returnDelayMaxMinutes" type="number" min="0" max="120"></label>
+        <label>No-show chance <input name="sim.noShowChance" type="number" min="0" max="1" step="0.05"></label>
+        <label>Walk-ins per hour <input name="walkInsPerHour" type="number" min="0" max="40"></label>
+        <label>Auto-mark absent after (min) <input name="sim.autoMarkAbsentAfterMinutes" type="number" min="1" max="60"></label>
+      </div>
+    </fieldset>
+
+    <menu class="dlg-actions">
+      <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" value="save" id="btnSaveSettings">Save settings</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="editDialog" class="dlg">
+  <form method="dialog" id="editForm">
+    <h2>Edit customer</h2>
+    <input type="hidden" name="customerId">
+    <label>Name <input name="name" type="text" required></label>
+    <label>Phone <input name="phone" type="tel"></label>
+    <label>Barber <select name="preference" id="editPrefSelect"></select></label>
+    <label>Notes <input name="notes" type="text" placeholder="e.g. fade, no beard"></label>
+    <div class="grid2" id="editDepositRow">
+      <label>Deposit amount <input name="depositAmount" type="number" min="0" step="10"></label>
+      <label class="inline"><input name="depositPaid" type="checkbox"> Paid</label>
+    </div>
+    <menu class="dlg-actions">
+      <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" value="save">Save</button>
+    </menu>
+  </form>
+</dialog>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
