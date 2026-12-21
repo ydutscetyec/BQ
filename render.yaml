@@ -3,6 +3,11 @@ services:
     name: barbershop-queue
     runtime: node
     plan: free
+    branch: main
+    # Deploy on every commit to main. Omitting this leaves an existing
+    # service on whatever it was already set to, which is how 8db5ed3
+    # failed to go live. autoDeployTrigger replaces the deprecated autoDeploy.
+    autoDeployTrigger: commit
     buildCommand: npm install
     startCommand: node server.js
     healthCheckPath: /healthz
