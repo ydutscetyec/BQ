@@ -60,6 +60,8 @@ export function addBarber(state, name) {
     breakUsedMinutes: 0,
     breakStartedAt: null,
     servedCount: 0,
+    startedCount: 0,
+    totalWaitMinutes: 0,
     totalServiceMinutes: 0
   };
   state.barbers.push(barber);
@@ -429,6 +431,8 @@ export function startService(state, cfg, now, barberId) {
   barber.currentCustomerId = c.id;
   barber.nextCustomerId = null;
   barber.status = BS.SERVING;
+  barber.startedCount = (barber.startedCount || 0) + 1;
+  barber.totalWaitMinutes = (barber.totalWaitMinutes || 0) + Math.max(0, now - c.registeredAt);
   track(c, now, 'service-started', { barberId });
   logEvent(state, now, 'service', `${barber.name} started #${c.queueNumber} ${c.name}`,
     { customerId: c.id, barberId });
@@ -529,6 +533,29 @@ export function reorderCustomer(state, cfg, now, customerId, direction) {
   const tmp = c.orderKey; c.orderKey = other.orderKey; other.orderKey = tmp;
   logEvent(state, now, 'manual',
     `#${c.queueNumber} moved ${direction < 0 ? 'up' : 'down'} the queue`,
+    { customerId: c.id });
+  distribute(state, cfg, now);
+}
+
+/** Drag-and-drop reorder: put `customerId` immediately before `targetId`. */
+export function moveCustomerBefore(state, cfg, now, customerId, targetId) {
+  const c = byId(state, customerId);
+  const t = byId(state, targetId);
+  if (!c || !t || c.id === t.id) return;
+  const sibs = state.customers
+    .filter(x => x.state === CS.MAIN || x.state === CS.DEDICATED)
+    .sort((a, b) => a.orderKey - b.orderKey);
+  if (!sibs.some(x => x.id === c.id) || !sibs.some(x => x.id === t.id)) return;
+
+  const keys = sibs.map(x => x.orderKey);
+  const without = sibs.filter(x => x.id !== c.id);
+  const at = without.findIndex(x => x.id === t.id);
+  if (at < 0) return;
+  without.splice(at, 0, c);
+  without.forEach((x, i) => { x.orderKey = keys[i]; });
+
+  logEvent(state, now, 'manual',
+    `#${c.queueNumber} moved ahead of #${t.queueNumber} in the queue`,
     { customerId: c.id });
   distribute(state, cfg, now);
 }
@@ -664,6 +691,22 @@ export function tick(state, cfg, now) {
 
 // ---------------------------------------------------------------- statistics
 
+/** Headline numbers for one barber's own view. */
+export function barberStats(state, cfg, now, barberId) {
+  const barber = barberById(state, barberId);
+  if (!barber) return null;
+  const waiting = dedicatedQueue(state, barberId).length + (barber.nextCustomerId ? 1 : 0);
+  const started = barber.startedCount || 0;
+  return {
+    waiting,
+    avgWait: started ? (barber.totalWaitMinutes || 0) / started : null,
+    served: barber.servedCount,
+    status: barber.status,
+    serving: barber.currentCustomerId ? byId(state, barber.currentCustomerId) : null,
+    next: barber.nextCustomerId ? byId(state, barber.nextCustomerId) : null
+  };
+}
+
 export function stats(state, cfg, now) {
   const waiting = state.customers.filter(c => WAITING_STATES.has(c.state));
   const served = state.customers.filter(c => c.state === CS.DONE);
@@ -672,6 +715,9 @@ export function stats(state, cfg, now) {
     .filter(v => isFinite(v) && v >= 0);
   return {
     waiting: waiting.length,
+    // every customer still in the shop sits in exactly one of these three
+    queued: state.customers.filter(c => c.state === CS.MAIN || c.state === CS.DEDICATED).length,
+    upNext: state.customers.filter(c => c.state === CS.NEXT).length,
     serving: state.customers.filter(c => c.state === CS.SERVING).length,
     late: state.customers.filter(c => c.state === CS.LATE).length,
     served: served.length,

@@ -47,6 +47,22 @@ npm install --no-save jsdom && node test/ui.test.mjs   # 34 dashboard assertions
 
 ---
 
+## Two views
+
+The view switcher in the header moves between them; the choice is remembered.
+
+**Shop** — the front-desk board: stat tiles (in queue / up next / in chair / late /
+served / avg wait / barbers on / slots left), registration, the queue, a card per
+barber, the late-customer holding area and the activity log. Every customer still
+in the shop is counted in exactly one of the first four tiles.
+
+**Barber** — one barber's own screen, sized for a phone or tablet: their
+availability, who is in their chair with a running timer, who is up next, the queue
+after that, and their own numbers (waiting, average wait, served today). The
+simulation controls fold away behind the ⚙ Sim button on narrow screens.
+
+Both themes ship: the ◐ button toggles light and dark, and the choice persists.
+
 ## Using the dashboard
 
 | Control | What it does |
@@ -59,8 +75,10 @@ npm install --no-save jsdom && node test/ui.test.mjs   # 34 dashboard assertions
 | **Reset** | Clears customers and history, keeps your barbers and settings. |
 
 Per-customer buttons cover the manual controls the spec asks for: confirm arrival,
-mark absent, start/finish haircut, call/recall, make next, reorder, transfer,
-send to back, edit, remove. Every manual action is written to the activity log.
+mark absent, start/finish haircut, call/recall, make next, transfer, send to back,
+edit, remove. Rows in the queue are drag-and-drop reorderable (the board stops
+repainting while a row is held, so a drag is never interrupted mid-gesture). Every
+manual action is written to the activity log.
 
 ---
 
@@ -138,11 +156,11 @@ public/
     notifications.js   Simulated phone calls and customer returns  ← swap for a real provider
     sim.js             Sample data, random walk-ins
     store.js           localStorage persistence
-    ui.js              Rendering
+    ui.js              Rendering — shop view and barber view
     app.js             Controller: clock loop, event wiring, settings
 test/
   engine.test.mjs      51 assertions incl. a 400-step randomised invariant run
-  ui.test.mjs          34 assertions driving the real dashboard in jsdom
+  ui.test.mjs          54 assertions driving the real dashboard in jsdom
 ```
 
 `engine.js` is pure, serialisable logic with no DOM and no timers — every UI action

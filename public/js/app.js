@@ -9,11 +9,14 @@ import { projectSchedule, canAcceptNewCustomer } from './estimator.js';
 import { processNotifications, forceArrival, leavePremises, ensureSim } from './notifications.js';
 import { seedSampleData, maybeGenerateWalkIn, sampleBarberNames } from './sim.js';
 import * as store from './store.js';
-import { render, toast, setLogFilter, getLogFilter, customerCard } from './ui.js';
+import { render, toast, setLogFilter, getLogFilter } from './ui.js';
 
 const $ = (s) => document.querySelector(s);
 
 let cfg, state, clock, walkInsPerHour = 0;
+let view = 'owner';          // 'owner' or a barber id
+let theme = 'light';
+let dragId = null;           // suspends re-render while a row is being dragged
 
 // ------------------------------------------------------------------- boot
 
@@ -32,11 +35,15 @@ function boot() {
     state = saved.state;
     clock = SimClock.fromJSON(saved.clock, cfg.openMinute);
     walkInsPerHour = saved.walkInsPerHour || 0;
+    view = saved.view || 'owner';
+    theme = saved.theme || 'light';
     ensureSim(state);
   } else {
     freshSimulation();
   }
   clock.setSpeed(clock.speed ?? 1);
+  if (view !== 'owner' && !E.barberById(state, view)) view = 'owner';
+  applyTheme(theme);
   $('#autoWalkins').checked = walkInsPerHour > 0;
   $('#autoServe').checked = cfg.sim.autoServe !== false;
   buildSpeedButtons();
@@ -46,7 +53,7 @@ function boot() {
 }
 
 function persist() {
-  store.save({ cfg, state, clock: clock.toJSON(), walkInsPerHour });
+  store.save({ cfg, state, clock: clock.toJSON(), walkInsPerHour, view, theme });
 }
 
 // ------------------------------------------------------------------- loop
@@ -70,8 +77,10 @@ function tickOnce(advanced) {
     }
   }
 
+  if (dragId) return;                       // don't rebuild the DOM mid-drag
+  if (view !== 'owner' && !E.barberById(state, view)) view = 'owner';
   const projection = projectSchedule(state, cfg, now);
-  render({ state, cfg, now, projection });
+  render({ state, cfg, now, projection, view });
 }
 
 function refresh() { tickOnce(0); persist(); }
@@ -131,6 +140,9 @@ document.addEventListener('click', (ev) => {
     if (fn) { fn(el.dataset.id, el); refresh(); }
     return;
   }
+  const v = ev.target.closest('[data-view]');
+  if (v) { view = v.dataset.view; refresh(); return; }
+
   const speed = ev.target.closest('[data-speed]');
   if (speed) {
     clock.setSpeed(Number(speed.dataset.speed));
@@ -418,6 +430,68 @@ $('#editForm').addEventListener('submit', (ev) => {
   refresh();
 });
 
+// ------------------------------------------------------------------ theme
+
+function applyTheme(next) {
+  theme = next;
+  document.documentElement.setAttribute('data-theme', next);
+  const b = $('#btnTheme');
+  if (b) b.title = next === 'dark' ? 'Switch to light' : 'Switch to dark';
+}
+
+$('#btnSimCtl').addEventListener('click', () => {
+  document.body.classList.toggle('simctl-open');
+});
+
+$('#btnTheme').addEventListener('click', () => {
+  applyTheme(theme === 'dark' ? 'light' : 'dark');
+  persist();
+});
+
+// ----------------------------------------------------- drag to reorder
+
+document.addEventListener('dragstart', (ev) => {
+  const el = ev.target.closest('[data-drag]');
+  if (!el) return;
+  dragId = el.dataset.drag;
+  el.classList.add('dragging');
+  ev.dataTransfer.effectAllowed = 'move';
+  try { ev.dataTransfer.setData('text/plain', dragId); } catch (_) {}
+});
+
+document.addEventListener('dragover', (ev) => {
+  if (!dragId) return;
+  const el = ev.target.closest('[data-drag]');
+  if (!el || el.dataset.drag === dragId) return;
+  ev.preventDefault();
+  ev.dataTransfer.dropEffect = 'move';
+  el.classList.add('dragover');
+});
+
+document.addEventListener('dragleave', (ev) => {
+  const el = ev.target.closest('[data-drag]');
+  if (el) el.classList.remove('dragover');
+});
+
+document.addEventListener('drop', (ev) => {
+  const el = ev.target.closest('[data-drag]');
+  if (!el || !dragId) return;
+  ev.preventDefault();
+  const moved = dragId;
+  dragId = null;
+  el.classList.remove('dragover');
+  E.moveCustomerBefore(state, cfg, clock.now, moved, el.dataset.drag);
+  refresh();
+});
+
+document.addEventListener('dragend', () => {
+  dragId = null;
+  for (const el of document.querySelectorAll('.dragging, .dragover')) {
+    el.classList.remove('dragging', 'dragover');
+  }
+  refresh();
+});
+
 // --------------------------------------------------------------- keyboard
 
 document.addEventListener('keydown', (ev) => {
@@ -430,5 +504,5 @@ document.addEventListener('keydown', (ev) => {
   }
 });
 
-void formatClock; void getLogFilter; void customerCard;
+void formatClock; void getLogFilter;
 boot();

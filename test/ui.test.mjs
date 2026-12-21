@@ -50,22 +50,27 @@ await new Promise(r => setTimeout(r, 50));
 ok($('#barbers').children.length === 3, 'three barber panels rendered');
 ok($('#clock').textContent.includes(':'), 'clock rendered');
 ok(Number($('#mainCount').textContent) >= 0, 'main queue counter rendered');
-ok($$('.barber .slot').length === 9, 'each barber shows serving / next / dedicated sections');
-ok($('#kpis').children.length === 6, 'KPI strip rendered');
-ok($('#capacityBox').textContent.includes('Slots left'), 'capacity box rendered');
+ok($$('.barber .slot').length === 12, 'each barber card shows serving / next / queue / status sections');
+ok($('#ownerTiles').children.length === 8, 'owner stat tiles rendered');
+ok((() => {
+  const n = l => Number([...$$('#ownerTiles .tile')].find(t => t.textContent.toLowerCase().includes(l))?.querySelector('b').textContent);
+  return n('in queue') === $$('#mainQueue .row').length;
+})(), 'the In queue tile matches the queue list below it');
+ok($('#capacityBox').textContent.includes('Daily capacity'), 'capacity box rendered');
+ok($('#ownerTiles').textContent.includes('Slots left'), 'slots-left tile rendered');
 ok($('#log').children.length > 0, 'activity log populated from the seed');
 ok($('#prefSelect').options.length === 4, 'barber dropdown lists any + 3 barbers');
 
 console.log('\nRegistration');
 {
-  const before = $$('#mainQueue .cust').length + $$('.barber .cust').length;
+  const before = $$('#mainQueue .row').length + $$('.barber .row').length;
   const f = $('#registerForm');
   f.elements.name.value = 'Test Walkin';
   f.elements.phone.value = '09170001122';
   f.elements.preference.value = 'any';
   f.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise(r => setTimeout(r, 10));
-  const after = $$('#mainQueue .cust').length + $$('.barber .cust').length;
+  const after = $$('#mainQueue .row').length + $$('.barber .row').length;
   ok(after > before, 'registering a customer adds them to the board');
   ok(window.document.body.textContent.includes('Test Walkin'), 'new customer is visible by name');
   ok(f.elements.name.value === '', 'form resets after registration');
@@ -79,7 +84,7 @@ console.log('\nService lifecycle through the UI');
     click(startBtn);
     await new Promise(r => setTimeout(r, 10));
     ok($$('button[data-action="complete-service"]').length > 0, 'a Finish haircut button appears');
-    ok($('#kpis').textContent.match(/\d/), 'KPIs still render after starting a haircut');
+    ok($('#ownerTiles').textContent.match(/\d/), 'stat tiles still render after starting a haircut');
   }
   const finishBtn = $$('button[data-action="complete-service"]')[0];
   if (finishBtn) {
@@ -152,7 +157,75 @@ console.log('\nControls');
   click($('#btnReset'));
   await new Promise(r => setTimeout(r, 20));
   ok($('#barbers').children.length === 4, 'reset keeps the configured barbers');
-  ok(Number($('#kpis').querySelectorAll('b')[3].textContent) === 0, 'reset clears the served count');
+  ok(Number([...$$('#ownerTiles .tile')].find(t => t.textContent.toLowerCase().includes('served'))?.querySelector('b').textContent) === 0, 'reset clears the served count');
+}
+
+console.log('\nViews and theme');
+{
+  ok($('#viewSwitch').children.length === 5, 'view switch lists Shop + 4 barbers');
+  ok($('#ownerView').hidden === false, 'owner view visible by default');
+  ok($('#barberView').hidden === true, 'barber view hidden by default');
+  ok(window.getComputedStyle($('#barberView')).display === 'none',
+     'hidden barber view is actually not displayed');
+  ok(window.getComputedStyle($('#depositRow')).display === 'none',
+     'deposit row is actually hidden when deposits are off');
+
+  const barberBtn = [...$('#viewSwitch').children][1];
+  const barberName = barberBtn.textContent;
+  click(barberBtn);
+  await new Promise(r => setTimeout(r, 30));
+  ok($('#barberView').hidden === false, 'switching to a barber shows the barber view');
+  ok($('#ownerView').hidden === true, 'owner view hidden in barber view');
+  ok($('#bvName').textContent === barberName, 'barber view shows that barber\'s name');
+  ok($('#bvSummary').textContent.includes('waiting'), 'barber view shows a waiting summary');
+  ok($('#bvFoot').querySelectorAll('b').length === 3, 'barber view footer shows three stats');
+  ok($('#bvStatus').querySelectorAll('button').length === 3, 'availability controls present');
+  ok($$('#bvQueue [data-drag]').length === 0, 'barber view rows are not draggable');
+
+  const statusBtn = $('#bvStatus').querySelectorAll('button')[1];
+  click(statusBtn);
+  await new Promise(r => setTimeout(r, 30));
+  ok(true, 'changing availability from the barber view does not throw');
+
+  click([...$('#viewSwitch').children][0]);
+  await new Promise(r => setTimeout(r, 30));
+  ok($('#ownerView').hidden === false, 'switching back to Shop restores the owner view');
+
+  const before = window.document.documentElement.getAttribute('data-theme');
+  click($('#btnTheme'));
+  await new Promise(r => setTimeout(r, 20));
+  const after = window.document.documentElement.getAttribute('data-theme');
+  ok(before !== after && ['light', 'dark'].includes(after), 'theme toggle switches theme');
+  click($('#btnTheme'));
+}
+
+console.log('\nDrag to reorder');
+{
+  // make sure the waiting list is long enough to reorder
+  for (const name of ['Drag One', 'Drag Two', 'Drag Three', 'Drag Four']) {
+    const f = $('#registerForm');
+    f.elements.name.value = name;
+    f.elements.preference.value = 'any';
+    if (!$('#overrideRow').hidden) f.elements.override.checked = true;
+    f.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise(r => setTimeout(r, 15));
+  }
+  const rows = $$('#mainQueue [data-drag]');
+  ok(rows.length >= 2, 'waiting rows are draggable in the owner view');
+  if (rows.length >= 2) {
+    const firstId = rows[0].dataset.drag;
+    const lastId = rows[rows.length - 1].dataset.drag;
+    const dt = { effectAllowed: '', dropEffect: '', setData() {}, getData: () => lastId };
+    const mk = (type) => { const e = new window.Event(type, { bubbles: true, cancelable: true }); e.dataTransfer = dt; return e; };
+    rows[rows.length - 1].dispatchEvent(mk('dragstart'));
+    rows[0].dispatchEvent(mk('dragover'));
+    rows[0].dispatchEvent(mk('drop'));
+    await new Promise(r => setTimeout(r, 40));
+    const after = $$('#mainQueue [data-drag]').map(r => r.dataset.drag);
+    ok(after[0] === lastId, 'dragged row moves ahead of the drop target');
+    ok(after.includes(firstId), 'the displaced row is still in the queue');
+    document.dispatchEvent(new window.Event('dragend', { bubbles: true }));
+  }
 }
 
 console.log('\nRun the clock at speed for a while');
