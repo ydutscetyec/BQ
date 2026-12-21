@@ -15,7 +15,7 @@ const $ = (s) => document.querySelector(s);
 
 let cfg, state, clock, walkInsPerHour = 0;
 let view = 'owner';          // 'owner' or a barber id
-let theme = 'light';
+let theme = 'dark';
 let dragId = null;           // suspends re-render while a row is being dragged
 
 // ------------------------------------------------------------------- boot
@@ -36,7 +36,7 @@ function boot() {
     clock = SimClock.fromJSON(saved.clock, cfg.openMinute);
     walkInsPerHour = saved.walkInsPerHour || 0;
     view = saved.view || 'owner';
-    theme = saved.theme || 'light';
+    theme = saved.theme || 'dark';
     ensureSim(state);
   } else {
     freshSimulation();

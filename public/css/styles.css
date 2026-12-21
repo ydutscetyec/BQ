@@ -29,28 +29,30 @@
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }
 [data-theme="dark"] {
-  --bg: #0e1116;
-  --surface: #161a21;
-  --surface-2: #1c2129;
-  --line: #262c36;
-  --line-strong: #39414e;
-  --text: #e8ecf2;
-  --text-2: #a6b0c0;
-  --muted: #7b8597;
+  /* Warm barbershop dark: anchored on #171210, the reference's own brand colour,
+     with a brass accent rather than the cool indigo used in the light theme. */
+  --bg: #171210;
+  --surface: #211b18;
+  --surface-2: #2b2420;
+  --line: #392f2a;
+  --line-strong: #4e4139;
+  --text: #f4ece6;
+  --text-2: #c2b1a5;
+  --muted: #948174;
 
-  --accent: #7c83ff;
-  --accent-weak: #1e2140;
-  --good: #35c48d;
-  --good-weak: #11291f;
-  --info: #5aa2f5;
-  --info-weak: #122334;
-  --warn: #e3a52a;
-  --warn-weak: #2b2210;
-  --bad: #ff6f63;
-  --bad-weak: #2e1613;
+  --accent: #d9a257;
+  --accent-weak: #33261590;
+  --good: #58c08c;
+  --good-weak: #15291f;
+  --info: #7fb3e8;
+  --info-weak: #15222e;
+  --warn: #e0a641;
+  --warn-weak: #2f2312;
+  --bad: #ef7366;
+  --bad-weak: #311712;
 
-  --shadow: 0 1px 2px rgba(0,0,0,.4);
-  --shadow-lg: 0 10px 34px rgba(0,0,0,.55);
+  --shadow: 0 1px 2px rgba(0,0,0,.45);
+  --shadow-lg: 0 10px 34px rgba(0,0,0,.6);
 }
 
 * { box-sizing: border-box; }
@@ -163,6 +165,9 @@ input[type=checkbox] { accent-color: var(--accent); width: auto; margin: 0; }
 .btn.sm { padding: 5px 10px; font-size: 12.5px; }
 .btn.xs { padding: 4px 9px; font-size: 12px; font-weight: 500; box-shadow: none; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; width: 100%; }
+[data-theme="dark"] .btn.primary,
+[data-theme="dark"] .speeds button.active,
+[data-theme="dark"] .logfilter button.active { color: #1a1310; }
 .btn.primary.sm, .btn.primary.xs { width: auto; }
 .btn.good { background: var(--good-weak); border-color: transparent; color: var(--good); font-weight: 600; }
 .btn.warn { background: var(--warn-weak); border-color: transparent; color: var(--warn); }
