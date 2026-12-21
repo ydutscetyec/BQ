@@ -47,21 +47,25 @@ npm install --no-save jsdom && node test/ui.test.mjs   # 34 dashboard assertions
 
 ---
 
-## Two views
+## Pages
 
-The view switcher in the header moves between them; the choice is remembered.
+One job per page, reached from the nav bar. The chosen page is remembered.
 
-**Shop** — the front-desk board: stat tiles (in queue / up next / in chair / late /
-served / avg wait / barbers on / slots left), registration, the queue, a card per
-barber, the late-customer holding area and the activity log. Every customer still
-in the shop is counted in exactly one of the first four tiles.
+| Page | What it's for |
+|---|---|
+| **Queue** | Everyone waiting for a chair, with the day's numbers. Drag rows to reorder. |
+| **Check in** | Staff registration, one customer at a time: name, phone, then a card per barber showing who is free and when. |
+| **Barbers** | A card per barber — now serving, up next, their queue, availability. Tap one to open their own screen. |
+| **Barber** | A single barber's screen, sized for a phone or tablet in their station. |
+| **Late** | The holding area, with each grace period counting down. |
+| **Activity** | Every automatic decision and manual override, filterable. |
+| **Kiosk** | The customer-facing self check-in: live queue, one big button, name, barber, ticket number. |
 
-**Barber** — one barber's own screen, sized for a phone or tablet: their
-availability, who is in their chair with a running timer, who is up next, the queue
-after that, and their own numbers (waiting, average wait, served today). The
-simulation controls fold away behind the ⚙ Sim button on narrow screens.
-
-Both themes ship: the ◐ button toggles light and dark, and the choice persists.
+The palette is taken from the kiosk reference the shop owner supplied: white
+surfaces, mustard-gold primary (`#e6d04c`, sampled from the product's buttons),
+warm near-black text. Gold carries dark text rather than white, which the
+reference uses — at small sizes white on gold fails contrast. The ◐ button
+switches to a warm dark theme and the choice persists.
 
 ## Using the dashboard
 
@@ -156,11 +160,11 @@ public/
     notifications.js   Simulated phone calls and customer returns  ← swap for a real provider
     sim.js             Sample data, random walk-ins
     store.js           localStorage persistence
-    ui.js              Rendering — shop view and barber view
+    ui.js              Rendering — one function per page, plus the kiosk flow
     app.js             Controller: clock loop, event wiring, settings
 test/
   engine.test.mjs      51 assertions incl. a 400-step randomised invariant run
-  ui.test.mjs          54 assertions driving the real dashboard in jsdom
+  ui.test.mjs          59 assertions driving every page in jsdom, kiosk flow included
 ```
 
 `engine.js` is pure, serialisable logic with no DOM and no timers — every UI action
@@ -171,8 +175,10 @@ what makes the rules extendable in v2 without touching the interface.
 
 ## Deliberately not built (per the scope)
 
-Scheduled appointments, a customer-facing website, online reservations, and a
-multi-barbershop marketplace.
+Scheduled appointments, online reservations, and a multi-barbershop marketplace.
+The kiosk is an in-premises check-in screen, not a public website — it covers the
+"Customer" perspective the brief asks for, without taking bookings from outside
+the shop.
 
 ## Going from prototype to production
 

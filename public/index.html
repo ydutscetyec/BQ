@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#e6d04c">
 <title>Barbershop Queue</title>
 <link rel="stylesheet" href="css/styles.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>💈</text></svg>">
@@ -18,14 +19,12 @@
     </div>
   </div>
 
-  <nav class="viewswitch" id="viewSwitch" aria-label="View"></nav>
-
-  <button class="btn ghost xs simctl-btn" id="btnSimCtl" aria-label="Simulation controls">⚙ Sim</button>
-
   <div class="clockbox">
     <span class="clock" id="clock">09:00</span>
     <span class="badge" id="openBadge">OPEN</span>
   </div>
+
+  <button class="btn ghost xs simctl-btn" id="btnSimCtl">⚙ Sim</button>
 
   <div class="timectl" id="timectl">
     <div class="speeds" id="speeds" role="group" aria-label="Simulation speed"></div>
@@ -39,105 +38,130 @@
   <div class="topactions">
     <label class="toggle"><input type="checkbox" id="autoServe" checked><span>Auto-serve</span></label>
     <label class="toggle"><input type="checkbox" id="autoWalkins"><span>Walk-ins</span></label>
-    <button class="btn ghost xs" id="btnTheme" title="Light / dark">◐</button>
+    <button class="btn ghost xs" id="btnTheme">◐</button>
     <button class="btn ghost xs" id="btnSettings">Settings</button>
     <button class="btn danger xs" id="btnReset">Reset</button>
   </div>
 </header>
 
-<!-- ======================================================= OWNER VIEW ==== -->
-<main class="owner" id="ownerView">
+<nav class="mainnav" id="nav" aria-label="Pages"></nav>
 
-  <div class="tiles" id="ownerTiles"></div>
+<div class="pagewrap" id="pagewrap">
 
-  <div class="owner-grid">
+  <!-- ===================================================== QUEUE ======= -->
+  <main class="page" id="page-queue" hidden>
+    <div class="pagehead">
+      <div><h2 class="pagetitle">Queue</h2>
+        <p class="pagesub" id="queueSub"></p></div>
+      <button class="btn primary lg" data-action="goto" data-id="checkin">+ Check in a customer</button>
+    </div>
+    <div class="statstrip" id="queueStats"></div>
+    <div class="biglist" id="mainQueue"></div>
+  </main>
 
-    <section class="col col-left">
-      <div class="card">
-        <h2>Add customer</h2>
-        <form id="registerForm" autocomplete="off">
-          <label>Name<input type="text" name="name" placeholder="Customer name" required></label>
-          <label>Phone <span class="muted">optional</span>
-            <input type="tel" name="phone" placeholder="09xx xxx xxxx">
-            <small class="hint">No phone → called by queue number.</small>
-          </label>
-          <label>Barber<select name="preference" id="prefSelect"></select></label>
-          <div class="deposit-row" id="depositRow" hidden>
-            <label class="inline"><input type="checkbox" name="depositPaid"> Deposit paid</label>
-            <span class="muted" id="depositAmountLabel"></span>
-          </div>
-          <label class="inline" id="overrideRow" hidden>
-            <input type="checkbox" name="override"> Override capacity limit
-          </label>
-          <p class="warn" id="capacityWarn" hidden></p>
-          <button class="btn primary" type="submit">Add to queue</button>
-        </form>
+  <!-- ==================================================== CHECK IN ===== -->
+  <main class="page narrow" id="page-checkin" hidden>
+    <div class="pagehead">
+      <div><h2 class="pagetitle">Check in</h2>
+        <p class="pagesub">One customer at a time. Who are we adding?</p></div>
+    </div>
+
+    <form id="registerForm" autocomplete="off" class="bigform">
+      <label class="field">
+        <span class="fieldlabel">Name</span>
+        <input type="text" name="name" placeholder="Customer name" required>
+      </label>
+
+      <label class="field">
+        <span class="fieldlabel">Phone <span class="muted">optional</span></span>
+        <input type="tel" name="phone" placeholder="09xx xxx xxxx">
+        <small class="hint">No phone? They'll be called by queue number instead.</small>
+      </label>
+
+      <div class="field">
+        <span class="fieldlabel">Who will cut their hair?</span>
+        <div class="barberpick" id="barberPick"></div>
+        <select name="preference" id="prefSelect" hidden></select>
       </div>
 
-      <div class="card grow">
-        <h2>Queue <span class="pill" id="mainCount">0</span></h2>
-        <p class="muted small">Waiting for a chair. Anyone already up next appears under their barber instead. Drag a row to reorder.</p>
-        <div class="list" id="mainQueue"></div>
-      </div>
-    </section>
-
-    <section class="col col-center">
-      <div class="section-head">
-        <h2>Barbers</h2>
-        <div class="capacity" id="capacityBox"></div>
-      </div>
-      <div class="barbers" id="barbers"></div>
-    </section>
-
-    <section class="col col-right">
-      <div class="card">
-        <h2>Late <span class="pill warnpill" id="lateCount">0</span></h2>
-        <p class="muted small">Turn came up, customer away. Grace running.</p>
-        <div class="list" id="lateList"></div>
+      <div class="field" id="depositRow" hidden>
+        <label class="inline"><input type="checkbox" name="depositPaid"> Deposit paid <span class="muted" id="depositAmountLabel"></span></label>
       </div>
 
-      <div class="card grow">
-        <h2>Activity</h2>
-        <div class="logfilter" id="logFilter"></div>
-        <div class="log" id="log"></div>
-      </div>
-    </section>
+      <label class="inline" id="overrideRow" hidden>
+        <input type="checkbox" name="override"> Override capacity limit
+      </label>
+      <p class="warn" id="capacityWarn" hidden></p>
 
-  </div>
-</main>
+      <button class="btn primary lg block" type="submit">Add to queue</button>
+    </form>
+  </main>
 
-<!-- ====================================================== BARBER VIEW ==== -->
-<main class="barber-view" id="barberView" hidden>
-  <div class="panel">
+  <!-- ==================================================== BARBERS ====== -->
+  <main class="page" id="page-barbers" hidden>
+    <div class="pagehead">
+      <div><h2 class="pagetitle">Barbers</h2>
+        <p class="pagesub">Tap a barber to open their own screen.</p></div>
+      <div class="capacity" id="capacityBox"></div>
+    </div>
+    <div class="barbers" id="barbers"></div>
+  </main>
 
-    <div class="panel-head">
+  <!-- ============================================== ONE BARBER ========= -->
+  <main class="page narrow" id="page-barber" hidden>
+    <div class="pagehead">
       <div>
-        <h2 class="bname" id="bvName">Barber</h2>
-        <p class="bsummary" id="bvSummary"></p>
+        <h2 class="pagetitle" id="bvName">Barber</h2>
+        <p class="pagesub" id="bvSummary"></p>
       </div>
       <div class="statuspick" id="bvStatus"></div>
     </div>
 
-    <section class="slab" id="bvNowWrap">
+    <section class="block">
       <h3>Now serving</h3>
       <div id="bvNow"></div>
     </section>
 
-    <section class="slab">
+    <section class="block">
       <h3>Up next</h3>
       <div id="bvNext"></div>
     </section>
 
-    <section class="slab">
+    <section class="block">
       <h3>Queue after next <span class="pill" id="bvQueueCount">0</span></h3>
-      <div class="list" id="bvQueue"></div>
+      <div class="biglist" id="bvQueue"></div>
     </section>
 
-    <div class="panel-foot" id="bvFoot"></div>
-  </div>
-</main>
+    <div class="statstrip" id="bvFoot"></div>
+  </main>
 
-<!-- ============================================================ DIALOGS == -->
+  <!-- ======================================================= LATE ====== -->
+  <main class="page" id="page-late" hidden>
+    <div class="pagehead">
+      <div><h2 class="pagetitle">Late customers</h2>
+        <p class="pagesub">Their turn came up while they were out. The grace period is running.</p></div>
+    </div>
+    <div class="biglist" id="lateList"></div>
+  </main>
+
+  <!-- =================================================== ACTIVITY ====== -->
+  <main class="page" id="page-activity" hidden>
+    <div class="pagehead">
+      <div><h2 class="pagetitle">Activity</h2>
+        <p class="pagesub">Every automatic decision and every manual override.</p></div>
+    </div>
+    <div class="logfilter" id="logFilter"></div>
+    <div class="log" id="log"></div>
+  </main>
+
+  <!-- ====================================================== KIOSK ====== -->
+  <main class="page kiosk" id="page-kiosk" hidden>
+    <div class="kioskframe" id="kioskFrame"></div>
+  </main>
+
+</div>
+
+<!-- ============================================================ DIALOGS -->
 <dialog id="settingsDialog" class="dlg">
   <form method="dialog" id="settingsForm">
     <h2>Settings</h2>

@@ -1,13 +1,12 @@
 // -----------------------------------------------------------------------------
-// Rendering. Two views over the same state:
-//   owner  — shop-wide board (desk / desktop)
-//   barber — one barber's own queue (phone / tablet)
-// Every control emits data-action + data-id and is handled by delegated
-// listeners in app.js, so the DOM can be rebuilt freely on each tick.
+// Rendering. One page per job rather than a single dense board:
+//   queue · check in · barbers · one barber · late · activity · kiosk
+// Controls emit data-action + data-id and are handled by delegated listeners in
+// app.js, so any page can be rebuilt wholesale on each tick.
 // -----------------------------------------------------------------------------
 
-import { CS, BS, NOTIFY, byId, barberById, dedicatedQueue,
-         mainQueue, lateList, isAssignable, stats, barberStats } from './engine.js';
+import { CS, BS, NOTIFY, byId, barberById, dedicatedQueue, mainQueue,
+         lateList, isAssignable, stats, barberStats } from './engine.js';
 import { formatClock, formatDuration } from './clock.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, ch =>
@@ -18,19 +17,30 @@ let logFilter = 'all';
 export function setLogFilter(f) { logFilter = f; }
 export function getLogFilter() { return logFilter; }
 
+export const PAGES = [
+  { id: 'queue',    label: 'Queue' },
+  { id: 'checkin',  label: 'Check in' },
+  { id: 'barbers',  label: 'Barbers' },
+  { id: 'late',     label: 'Late' },
+  { id: 'activity', label: 'Activity' },
+  { id: 'kiosk',    label: 'Kiosk' }
+];
+
 // ------------------------------------------------------------------ atoms
 
-function btn(action, id, label, cls = '', extra = '') {
-  return `<button class="btn xs ${cls}" data-action="${action}" data-id="${id}" ${extra}>${label}</button>`;
-}
+const btn = (action, id, label, cls = '', extra = '') =>
+  `<button class="btn xs ${cls}" data-action="${action}" data-id="${id}" ${extra}>${label}</button>`;
+
+const initials = (name) => (name || '?').trim().split(/\s+/).slice(0, 2)
+  .map(w => w[0]).join('').toUpperCase();
 
 function waitText(ctx, c) {
   if (c.state === CS.SERVING) return '';
   const p = ctx.projection.byCustomer.get(c.id);
   if (!p) return `<span class="row-wait">${formatDuration(ctx.now - c.registeredAt)}</span>`;
-  const cls = p.beyondClosing ? 'row-wait over' : 'row-wait';
-  const label = p.beyondClosing ? 'after close' : `~${formatDuration(p.waitMinutes)}`;
-  return `<span class="${cls}" title="Projected start ${formatClock(p.start)} with ${esc(p.barberName)}">${label}</span>`;
+  return `<span class="row-wait ${p.beyondClosing ? 'over' : ''}"
+    title="Projected start ${formatClock(p.start)} with ${esc(p.barberName)}">${
+    p.beyondClosing ? 'after close' : '~' + formatDuration(p.waitMinutes)}</span>`;
 }
 
 function metaTags(ctx, c, { showPref = true } = {}) {
@@ -46,49 +56,39 @@ function metaTags(ctx, c, { showPref = true } = {}) {
   if (c.state !== CS.SERVING) {
     t.push(c.present ? '<span class="tag here">here</span>' : '<span class="tag away">away</span>');
   }
-  switch (c.notify.status) {
-    case NOTIFY.QUEUED:
-    case NOTIFY.RINGING:   t.push('<span class="tag ring">calling…</span>'); break;
-    case NOTIFY.ANSWERED:  t.push('<span class="tag here">answered</span>'); break;
-    case NOTIFY.NO_ANSWER: t.push('<span class="tag away">no answer</span>'); break;
-    case NOTIFY.FAILED:    t.push('<span class="tag away">call failed</span>'); break;
-    case NOTIFY.PHYSICAL:  t.push(`<span class="tag nophone">called #${c.queueNumber}</span>`); break;
-  }
+  const n = { [NOTIFY.QUEUED]: '<span class="tag ring">calling…</span>',
+              [NOTIFY.RINGING]: '<span class="tag ring">calling…</span>',
+              [NOTIFY.ANSWERED]: '<span class="tag here">answered</span>',
+              [NOTIFY.NO_ANSWER]: '<span class="tag away">no answer</span>',
+              [NOTIFY.FAILED]: '<span class="tag away">call failed</span>',
+              [NOTIFY.PHYSICAL]: `<span class="tag nophone">called #${c.queueNumber}</span>` }[c.notify.status];
+  if (n) t.push(n);
   if (c.deposit?.required) {
-    t.push(c.deposit.paid
-      ? `<span class="tag here">deposit ${c.deposit.amount}</span>`
-      : `<span class="tag away">deposit due</span>`);
+    t.push(c.deposit.paid ? `<span class="tag here">deposit ${c.deposit.amount}</span>`
+                          : '<span class="tag away">deposit due</span>');
   }
   if (c.protectedNext) t.push('<span class="tag pref">protected</span>');
   if (c.notes) t.push(`<span class="tag">${esc(c.notes)}</span>`);
-
   if (c.state === CS.LATE) {
-    if (c.returnedAt != null) t.push('<span class="tag here">back — priority kept</span>');
-    else {
-      const left = (c.graceExpiresAt ?? ctx.now) - ctx.now;
-      t.push(`<span class="tag grace">grace ${formatDuration(left)}</span>`);
-    }
+    t.push(c.returnedAt != null
+      ? '<span class="tag here">back — priority kept</span>'
+      : `<span class="tag grace">grace ${formatDuration((c.graceExpiresAt ?? ctx.now) - ctx.now)}</span>`);
   }
   return t.join('');
 }
 
-// -------------------------------------------------------------- queue row
-
 function row(ctx, c, context) {
-  const cls = c.state === CS.LATE
-    ? (c.returnedAt != null ? 'late returned' : 'late')
-    : (c.preference === 'any' ? 'any' : 'pref');
+  const cls = c.state === CS.LATE ? (c.returnedAt != null ? 'late returned' : 'late')
+                                  : (c.preference === 'any' ? 'any' : 'pref');
   const waiting = c.state === CS.MAIN || c.state === CS.DEDICATED;
-  const drag = waiting && context !== 'barber-view'
-    ? ` draggable="true" data-drag="${c.id}"` : '';
-
+  const drag = waiting && context === 'queue' ? ` draggable="true" data-drag="${c.id}"` : '';
   return `<div class="row ${cls}" data-customer="${c.id}"${drag}>
     <div class="row-main">
       <span class="row-num">#${c.queueNumber}</span>
       <span class="row-name">${esc(c.name)}</span>
       ${waitText(ctx, c)}
     </div>
-    <div class="row-meta">${metaTags(ctx, c, { showPref: context !== 'barber-queue' && context !== 'barber-view' })}</div>
+    <div class="row-meta">${metaTags(ctx, c, { showPref: context !== 'barber' })}</div>
     <div class="row-actions">${rowActions(ctx, c, context)}</div>
   </div>`;
 }
@@ -96,50 +96,43 @@ function row(ctx, c, context) {
 function rowActions(ctx, c, context) {
   const a = [];
   const barber = c.assignedBarberId ? barberById(ctx.state, c.assignedBarberId) : null;
-  const compact = context === 'barber-view';
+  const slim = context === 'barber';
 
   if (c.state === CS.SERVING) {
-    a.push(btn('complete-service', barber?.id ?? '', 'Finish', 'good'));
-    if (!compact) a.push(btn('edit', c.id, 'Edit', 'ghost'));
+    a.push(btn('complete-service', barber?.id ?? '', 'Finish haircut', 'good'));
+    if (!slim) a.push(btn('edit', c.id, 'Edit', 'ghost'));
     return a.join('');
   }
-
   if (c.state === CS.NEXT) {
     const canStart = barber && barber.status === BS.AVAILABLE && !barber.currentCustomerId;
     if (!c.present) a.push(btn('confirm-arrival', c.id, 'Arrived', 'good'));
-    if (canStart && c.present) a.push(btn('start-service', barber.id, 'Start', 'good'));
+    if (canStart && c.present) a.push(btn('start-service', barber.id, 'Start haircut', 'good'));
     a.push(btn('call', c.id, c.phone ? (c.notify.attempts ? 'Recall' : 'Call') : 'Call number', 'ghost'));
     a.push(btn('mark-absent', c.id, 'No show', 'warn'));
-    if (!compact) {
-      a.push(c.present ? btn('sim-leave', c.id, 'Left', 'ghost')
+    if (!slim) {
+      a.push(c.present ? btn('sim-leave', c.id, 'Left shop', 'ghost')
                        : btn('sim-arrive', c.id, 'Simulate arrival', 'ghost'));
       a.push(btn('edit', c.id, 'Edit', 'ghost'));
       a.push(btn('remove', c.id, 'Cancel', 'danger'));
     }
     return a.join('');
   }
-
   if (c.state === CS.LATE) {
-    a.push(btn('confirm-arrival', c.id, 'Returned', 'good'));
-    a.push(btn('extend-grace', c.id, '+5m', 'warn'));
+    a.push(btn('confirm-arrival', c.id, 'They came back', 'good'));
+    a.push(btn('extend-grace', c.id, '+5 min grace', 'warn'));
     if (c.phone) a.push(btn('call', c.id, 'Call again', 'ghost'));
-    if (!compact) {
-      a.push(btn('send-back', c.id, 'To back', 'ghost'));
-      a.push(btn('remove', c.id, 'Cancel', 'danger'));
-    }
+    a.push(btn('send-back', c.id, 'Back of queue', 'ghost'));
+    a.push(btn('remove', c.id, 'Cancel', 'danger'));
     return a.join('');
   }
-
   if (c.state === CS.DONE || c.state === CS.REMOVED) {
     return btn('restore', c.id, 'Back to queue', 'ghost');
   }
-
-  // waiting
   a.push(btn('force-next', c.id, 'Make next', 'warn'));
   if (c.phone) a.push(btn('call', c.id, 'Call', 'ghost'));
-  if (!compact) {
+  if (!slim) {
     a.push(transferSelect(ctx, c));
-    a.push(c.present ? btn('sim-leave', c.id, 'Left', 'ghost')
+    a.push(c.present ? btn('sim-leave', c.id, 'Left shop', 'ghost')
                      : btn('sim-arrive', c.id, 'Back', 'ghost'));
     a.push(btn('edit', c.id, 'Edit', 'ghost'));
     a.push(btn('remove', c.id, 'Cancel', 'danger'));
@@ -152,162 +145,202 @@ function transferSelect(ctx, c) {
     .concat(ctx.state.barbers.map(b =>
       `<option value="${b.id}"${c.preference === b.id ? ' selected' : ''}>${esc(b.name)}</option>`));
   return `<select class="btn xs" data-action="transfer" data-id="${c.id}"
-            style="width:auto;padding:4px 7px;margin:0">${opts.join('')}</select>`;
+            style="width:auto;padding:6px 9px">${opts.join('')}</select>`;
 }
 
-// ------------------------------------------------------------ barber card
+// -------------------------------------------------------- barber picker
 
-function statusButtons(b, size = 'xs') {
-  // A barber mid-haircut is still "on duty", so Available stays highlighted.
-  const effective = b.status === BS.SERVING ? BS.AVAILABLE : b.status;
-  return [[BS.AVAILABLE, 'Available', 'good'], [BS.BREAK, 'Break', 'warn'],
-          [BS.UNAVAILABLE, 'Off duty', 'danger']]
-    .map(([st, label, cls]) =>
-      `<button class="btn ${size} ${effective === st ? cls : 'ghost'}"
-         data-action="barber-status" data-id="${b.id}" data-status="${st}">${label}</button>`)
-    .join('');
+function statusLine(ctx, b) {
+  const free = ctx.projection.perBarber.find(p => p.id === b.id)?.freeAt;
+  if (b.status === BS.UNAVAILABLE) return 'Off duty';
+  if (b.status === BS.BREAK) return 'On a break';
+  if (b.currentCustomerId) {
+    return free != null ? `Cutting now · next free ${formatClock(free)}` : 'Cutting now';
+  }
+  return 'Free right now';
 }
 
-function nowServingBlock(ctx, barber, context = 'now') {
-  const { state, cfg, now } = ctx;
-  if (!barber.currentCustomerId) return '<div class="empty">Chair is free.</div>';
-  const c = byId(state, barber.currentCustomerId);
-  if (!c) return '<div class="empty">Chair is free.</div>';
-  const elapsed = now - (c.serviceStartedAt ?? now);
-  const planned = c.plannedServiceMinutes ?? cfg.avgServiceMinutes;
-  return `${row(ctx, c, context)}
-    <div class="progress ${elapsed > planned ? 'over' : ''}">
-      <div style="width:${Math.min(100, (elapsed / planned) * 100)}%"></div>
-    </div>`;
+export function barberPicker(ctx, selected, { action = 'pick-barber' } = {}) {
+  const any = `<button type="button" class="pickcard any ${selected === 'any' ? 'selected' : ''}"
+      data-action="${action}" data-id="any">
+      <span class="avatar">💈</span>
+      <span class="pickbody">
+        <span class="pickname">Any Available Barber</span>
+        <span class="pickhint">Fastest — whoever frees up first takes them</span>
+      </span>
+    </button>`;
+  const each = ctx.state.barbers.map(b => {
+    const bs = barberStats(ctx.state, ctx.cfg, ctx.now, b.id);
+    const off = !isAssignable(b);
+    return `<button type="button" class="pickcard ${selected === b.id ? 'selected' : ''}"
+        data-action="${action}" data-id="${b.id}" ${off ? 'disabled' : ''}>
+        <span class="avatar">${esc(initials(b.name))}</span>
+        <span class="pickbody">
+          <span class="pickname">${esc(b.name)}</span>
+          <span class="pickstatus"><span class="dot ${b.status}"></span>${statusLine(ctx, b)}</span>
+          <span class="pickhint">${off ? 'Not taking customers right now'
+            : `Wait for them · ${bs.waiting} ahead`}</span>
+        </span>
+      </button>`;
+  }).join('');
+  return any + each;
 }
 
-function barberCard(ctx, b) {
-  const { state, now } = ctx;
-  const bs = barberStats(state, ctx.cfg, now, b.id);
-  const queue = dedicatedQueue(state, b.id);
-  const next = b.nextCustomerId ? byId(state, b.nextCustomerId) : null;
-  const current = b.currentCustomerId ? byId(state, b.currentCustomerId) : null;
-  const proj = ctx.projection.perBarber.find(p => p.id === b.id);
-  const clears = proj ? Math.max(0, proj.freeAt - now) : 0;
+// --------------------------------------------------------------- pages
 
-  return `<article class="barber">
-    <div class="barber-head">
-      <div>
-        <h3>${esc(b.name)}</h3>
-        <span class="sub">${bs.waiting} waiting for them${bs.avgWait != null ? ` · avg ${formatDuration(bs.avgWait)}` : ''}</span>
-        ${b.pendingStatus ? `<div class="pending">→ ${b.pendingStatus} after this cut</div>` : ''}
-      </div>
-      <span class="bstatus ${b.status}">${b.status === BS.UNAVAILABLE ? 'off duty' : b.status}</span>
-    </div>
-
-    <div class="slot">
-      <h4><span>Now serving</span>${current
-        ? `<span class="serving-time">${formatDuration(now - current.serviceStartedAt)}</span>` : ''}</h4>
-      ${nowServingBlock(ctx, b)}
-    </div>
-
-    <div class="slot">
-      <h4><span>Up next</span>${next?.protectedNext ? '<span class="tag pref">protected</span>' : ''}</h4>
-      ${next ? row(ctx, next, 'next') : '<div class="empty">Nobody selected yet.</div>'}
-    </div>
-
-    <div class="slot">
-      <h4><span>Queue after next</span><span class="pill">${queue.length}</span></h4>
-      <div class="list" style="max-height:260px">${
-        queue.length ? queue.map(c => row(ctx, c, 'barber-queue')).join('')
-                     : '<div class="empty">Nobody waiting for this barber.</div>'}</div>
-    </div>
-
-    <div class="slot"><div class="statuspick">${statusButtons(b)}</div></div>
-
-    <div class="barber-foot">
-      <span>Served today <b>${b.servedCount}</b></span>
-      <span>Break <b>${formatDuration(b.breakUsedMinutes)}</b></span>
-      ${clears ? `<span>Clears in <b>${formatDuration(clears)}</b></span>` : ''}
-    </div>
-  </article>`;
-}
-
-// ------------------------------------------------------------------ views
-
-function renderOwner(ctx) {
+function pageQueue(ctx) {
   const { state, cfg, now, projection } = ctx;
   const st = stats(state, cfg, now);
-  const capFull = projection.remainingCapacity <= 0;
+  const waiting = mainQueue(state);
 
-  $('#ownerTiles').innerHTML = [
-    ['In queue', st.queued, ''],
-    ['Up next', st.upNext, ''],
-    ['In chair', st.serving, ''],
-    ['Late', st.late, st.late ? 'alert' : ''],
+  $('#queueSub').textContent = waiting.length
+    ? 'Drag a row to reorder. Anyone already up next sits under their barber.'
+    : 'Nobody is waiting for a chair right now.';
+
+  $('#queueStats').innerHTML = [
+    ['In queue', st.queued, ''], ['Up next', st.upNext, ''],
+    ['In chair', st.serving, ''], ['Late', st.late, st.late ? 'alert' : ''],
     ['Served', st.served, st.served ? 'good' : ''],
     ['Avg wait', st.avgWait == null ? '—' : formatDuration(st.avgWait), ''],
-    ['Barbers on', `${st.activeBarbers}/${st.totalBarbers}`, ''],
-    ['Slots left', projection.remainingCapacity, capFull ? 'alert' : '']
-  ].map(([k, v, cls]) => `<div class="tile ${cls}"><b>${v}</b><span>${k}</span></div>`).join('');
+    ['Slots left', projection.remainingCapacity, projection.remainingCapacity <= 0 ? 'alert' : '']
+  ].map(([k, v, cls]) => `<div class="stat ${cls}"><b>${v}</b><span>${k}</span></div>`).join('');
 
+  $('#mainQueue').innerHTML = waiting.length
+    ? waiting.map(c => row(ctx, c, 'queue')).join('')
+    : '<div class="empty">Nobody waiting. Everyone in the shop is in a chair or up next.</div>';
+}
+
+function pageCheckin(ctx) {
+  const { cfg, now, projection } = ctx;
+  $('#barberPick').innerHTML = barberPicker(ctx, ctx.pick);
+  // The visible cards are the control; this select is what the form submits,
+  // so it has to carry a matching option for every barber.
+  const sel = $('#prefSelect');
+  sel.innerHTML = ['<option value="any">Any available barber</option>']
+    .concat(ctx.state.barbers.map(b => `<option value="${b.id}">${esc(b.name)}</option>`)).join('');
+  sel.value = ctx.state.barbers.some(b => b.id === ctx.pick) ? ctx.pick : 'any';
+
+  $('#depositRow').hidden = !cfg.depositEnabled;
+  $('#depositAmountLabel').textContent = cfg.depositEnabled ? `(₱${cfg.depositAmount})` : '';
+
+  const open = now >= cfg.openMinute && now < cfg.closeMinute;
+  const blocked = cfg.enforceCapacityLimit && (projection.remainingCapacity <= 0 || !open);
+  $('#overrideRow').hidden = !blocked;
+  const w = $('#capacityWarn');
+  w.hidden = !blocked;
+  w.textContent = !open
+    ? 'The shop is outside its operating hours. Tick the override to add them anyway.'
+    : 'Today is fully booked — this customer would not finish before closing. Tick the override to add them anyway.';
+}
+
+function pageBarbers(ctx) {
+  const { state, projection } = ctx;
   $('#capacityBox').innerHTML = `
     <div>Daily capacity<b>${projection.dailyCapacity}</b></div>
     <div>Projected finish<b class="${projection.projectedCloseOverrun > 0 ? 'full' : ''}">${
       projection.projectedCloseOverrun > 0
         ? '+' + formatDuration(projection.projectedCloseOverrun) : 'on time'}</b></div>`;
-
-  const waiting = mainQueue(state);
-  $('#mainCount').textContent = waiting.length;
-  $('#mainQueue').innerHTML = waiting.length
-    ? waiting.map(c => row(ctx, c, 'main')).join('')
-    : '<div class="empty">Nobody waiting.</div>';
-
   $('#barbers').innerHTML = state.barbers.map(b => barberCard(ctx, b)).join('');
-
-  const late = lateList(state);
-  $('#lateCount').textContent = late.length;
-  $('#lateList').innerHTML = late.length
-    ? late.map(c => row(ctx, c, 'late')).join('')
-    : '<div class="empty">No late customers.</div>';
-
-  renderLog(ctx);
-  renderRegisterForm(ctx, capFull);
 }
 
-function renderBarberView(ctx, barberId) {
-  const { state, cfg, now } = ctx;
-  const b = barberById(state, barberId);
+function statusButtons(b, size = 'xs') {
+  const effective = b.status === BS.SERVING ? BS.AVAILABLE : b.status;
+  return [[BS.AVAILABLE, 'Available', 'good'], [BS.BREAK, 'Break', 'warn'],
+          [BS.UNAVAILABLE, 'Off duty', 'danger']]
+    .map(([st, label, cls]) =>
+      `<button class="btn ${size} ${effective === st ? cls : 'ghost'}"
+         data-action="barber-status" data-id="${b.id}" data-status="${st}">${label}</button>`).join('');
+}
+
+function nowServing(ctx, b, context) {
+  if (!b.currentCustomerId) return '<div class="empty">Chair is free.</div>';
+  const c = byId(ctx.state, b.currentCustomerId);
+  if (!c) return '<div class="empty">Chair is free.</div>';
+  const elapsed = ctx.now - (c.serviceStartedAt ?? ctx.now);
+  const planned = c.plannedServiceMinutes ?? ctx.cfg.avgServiceMinutes;
+  return `${row(ctx, c, context)}
+    <div class="progress ${elapsed > planned ? 'over' : ''}">
+      <div style="width:${Math.min(100, (elapsed / planned) * 100)}%"></div></div>`;
+}
+
+function barberCard(ctx, b) {
+  const bs = barberStats(ctx.state, ctx.cfg, ctx.now, b.id);
+  const queue = dedicatedQueue(ctx.state, b.id);
+  const next = b.nextCustomerId ? byId(ctx.state, b.nextCustomerId) : null;
+  const cur = b.currentCustomerId ? byId(ctx.state, b.currentCustomerId) : null;
+
+  return `<article class="barbercard">
+    <div class="bc-head" data-action="goto" data-id="barber:${b.id}">
+      <span class="avatar">${esc(initials(b.name))}</span>
+      <span>
+        <span class="bc-name">${esc(b.name)}</span>
+        <div class="bc-sub">${bs.waiting} waiting for them${
+          bs.avgWait != null ? ` · avg ${formatDuration(bs.avgWait)}` : ''}</div>
+        ${b.pendingStatus ? `<div class="pending">→ ${b.pendingStatus} after this cut</div>` : ''}
+      </span>
+      <span class="bstatus ${b.status}">${b.status === BS.UNAVAILABLE ? 'off duty' : b.status}</span>
+    </div>
+    <div class="bc-slot">
+      <h4><span>Now serving</span>${cur
+        ? `<span class="serving-time">${formatDuration(ctx.now - cur.serviceStartedAt)}</span>` : ''}</h4>
+      ${nowServing(ctx, b, 'barber')}
+    </div>
+    <div class="bc-slot">
+      <h4><span>Up next</span>${next?.protectedNext ? '<span class="tag pref">protected</span>' : ''}</h4>
+      ${next ? row(ctx, next, 'barber') : '<div class="empty">Nobody selected yet.</div>'}
+    </div>
+    <div class="bc-slot">
+      <h4><span>Queue after next</span><span class="pill">${queue.length}</span></h4>
+      ${queue.length ? `<div class="biglist">${queue.map(c => row(ctx, c, 'barber')).join('')}</div>`
+                     : '<div class="empty">Nobody waiting for them.</div>'}
+    </div>
+    <div class="bc-slot"><div class="statuspick">${statusButtons(b)}</div></div>
+    <div class="bc-foot">
+      <span>Served today <b>${b.servedCount}</b></span>
+      <span>Break <b>${formatDuration(b.breakUsedMinutes)}</b></span>
+    </div>
+  </article>`;
+}
+
+function pageBarber(ctx, barberId) {
+  const b = barberById(ctx.state, barberId);
   if (!b) return;
-  const bs = barberStats(state, cfg, now, barberId);
-  const queue = dedicatedQueue(state, barberId);
+  const bs = barberStats(ctx.state, ctx.cfg, ctx.now, barberId);
+  const queue = dedicatedQueue(ctx.state, barberId);
 
   $('#bvName').textContent = b.name;
   $('#bvSummary').innerHTML =
     `<span class="bstatus ${b.status}">${b.status === BS.UNAVAILABLE ? 'off duty' : b.status}</span>
-     &nbsp; ${bs.waiting} waiting${b.pendingStatus ? ` · going ${b.pendingStatus} after this cut` : ''}`;
+     &nbsp;${bs.waiting} waiting for them${b.pendingStatus ? ` · going ${b.pendingStatus} after this cut` : ''}`;
   $('#bvStatus').innerHTML = statusButtons(b, 'sm');
-
-  $('#bvNow').innerHTML = nowServingBlock(ctx, b, 'barber-view');
-  $('#bvNext').innerHTML = bs.next
-    ? row(ctx, bs.next, 'barber-view')
-    : '<div class="empty">Nobody selected yet.</div>';
-
+  $('#bvNow').innerHTML = nowServing(ctx, b, 'barber');
+  $('#bvNext').innerHTML = bs.next ? row(ctx, bs.next, 'barber')
+                                   : '<div class="empty">Nobody selected yet.</div>';
   $('#bvQueueCount').textContent = queue.length;
   $('#bvQueue').innerHTML = queue.length
-    ? queue.map(c => row(ctx, c, 'barber-view')).join('')
+    ? queue.map(c => row(ctx, c, 'barber')).join('')
     : '<div class="empty">Nobody is waiting for you specifically.</div>';
-
   $('#bvFoot').innerHTML = [
     ['Waiting', bs.waiting],
     ['Avg wait', bs.avgWait == null ? '—' : formatDuration(bs.avgWait)],
     ['Served today', bs.served]
-  ].map(([k, v]) => `<div><b>${v}</b>${k}</div>`).join('');
+  ].map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`).join('');
 }
 
-function renderLog(ctx) {
+function pageLate(ctx) {
+  const late = lateList(ctx.state);
+  $('#lateList').innerHTML = late.length
+    ? late.map(c => row(ctx, c, 'late')).join('')
+    : '<div class="empty">No late customers. Everyone called has turned up.</div>';
+}
+
+function pageActivity(ctx) {
   const kinds = ['all', 'register', 'distribute', 'notify', 'late', 'service', 'manual'];
   $('#logFilter').innerHTML = kinds.map(k =>
     `<button data-logfilter="${k}" class="${logFilter === k ? 'active' : ''}">${k}</button>`).join('');
   const rows = ctx.state.log
     .filter(r => logFilter === 'all' || r.kind === logFilter)
-    .sort((a, b) => (b.at - a.at) || (b.id - a.id))
-    .slice(0, 150);
+    .sort((a, b) => (b.at - a.at) || (b.id - a.id)).slice(0, 200);
   $('#log').innerHTML = rows.length
     ? rows.map(r => `<div class="log-row">
         <span class="log-time">${formatClock(r.at)}</span>
@@ -316,54 +349,122 @@ function renderLog(ctx) {
     : '<div class="empty">Nothing logged yet.</div>';
 }
 
-function renderRegisterForm(ctx, capFull) {
-  const { state, cfg, now } = ctx;
-  const sel = $('#prefSelect');
-  const keep = sel.value;
-  sel.innerHTML = ['<option value="any">Any available barber</option>']
-    .concat(state.barbers.map(b =>
-      `<option value="${b.id}"${isAssignable(b) ? '' : ' disabled'}>${esc(b.name)}${
-        isAssignable(b) ? '' : ' (' + b.status + ')'}</option>`)).join('');
-  if (keep) sel.value = keep;
-  if (!sel.value) sel.value = 'any';
+// ---------------------------------------------------------------- kiosk
 
-  $('#depositRow').hidden = !cfg.depositEnabled;
-  $('#depositAmountLabel').textContent = cfg.depositEnabled ? `₱${cfg.depositAmount}` : '';
+function pageKiosk(ctx) {
+  const { state, cfg, now, kiosk } = ctx;
+  const host = $('#kioskFrame');
 
-  const open = now >= cfg.openMinute && now < cfg.closeMinute;
-  const blocked = cfg.enforceCapacityLimit && (capFull || !open);
-  $('#overrideRow').hidden = !blocked;
-  const warnEl = $('#capacityWarn');
-  warnEl.hidden = !blocked;
-  warnEl.textContent = !open
-    ? 'Outside operating hours — tick the override to register anyway.'
-    : 'Today looks full — tick the override to register anyway.';
+  if (kiosk.step === 'landing') {
+    const waiting = mainQueue(state);
+    const lines = waiting.length
+      ? waiting.slice(0, 8).map(c => {
+          const p = ctx.projection.byCustomer.get(c.id);
+          return `<div class="kiosk-waitline"><span class="row-num">#${c.queueNumber}</span>
+            <span style="flex:1">${esc(c.name)}</span>
+            <span class="row-wait">${p ? '~' + formatDuration(p.waitMinutes) : ''}</span></div>`;
+        }).join('')
+      : `<div class="empty">No one waiting — walk right up!<br>
+           <span class="small">Tap “Check in now” to join the queue.</span></div>`;
+
+    host.innerHTML = `<div class="kiosk-split">
+      <div class="kiosk-queue">
+        <h3>Current queue · ${waiting.length} ${waiting.length === 1 ? 'person' : 'people'} waiting</h3>
+        ${lines}
+      </div>
+      <div class="kiosk-cta">
+        <div class="kiosk-logo">💈</div>
+        <h2>Walk-in check-in</h2>
+        <p>Tap below to join the queue.</p>
+        <button class="btn primary" data-action="kiosk" data-id="start">Check in now</button>
+      </div>
+    </div>`;
+    return;
+  }
+
+  if (kiosk.step === 'details') {
+    host.innerHTML = `<div class="kiosk-step">
+      <h2>What's your name?</h2>
+      <p>Leave a mobile number and we'll ring you when your turn is close, so you can wait elsewhere.</p>
+      <form id="kioskForm" autocomplete="off">
+        <label class="field"><span class="fieldlabel">Name</span>
+          <input type="text" name="name" required value="${esc(kiosk.name || '')}" placeholder="Your name"></label>
+        <label class="field"><span class="fieldlabel">Mobile number <span class="muted">optional</span></span>
+          <input type="tel" name="phone" value="${esc(kiosk.phone || '')}" placeholder="09xx xxx xxxx">
+          <small class="hint">No number? We'll call out your queue number in the shop.</small></label>
+        <button class="btn primary lg block" type="submit">Continue</button>
+        <button class="btn ghost block kiosk-back" type="button" data-action="kiosk" data-id="cancel">Cancel</button>
+      </form>
+    </div>`;
+    return;
+  }
+
+  if (kiosk.step === 'barber') {
+    host.innerHTML = `<div class="kiosk-step">
+      <h2>Who would you like?</h2>
+      <p>Pick any barber for the shortest wait, or wait for someone specific.</p>
+      <div class="barberpick">${barberPicker(ctx, null, { action: 'kiosk-barber' })}</div>
+      <button class="btn ghost block kiosk-back" data-action="kiosk" data-id="cancel">Cancel</button>
+    </div>`;
+    return;
+  }
+
+  // done
+  const c = kiosk.customerId ? byId(state, kiosk.customerId) : null;
+  const p = c ? ctx.projection.byCustomer.get(c.id) : null;
+  host.innerHTML = `<div class="kiosk-done">
+    <div class="kiosk-logo" style="margin:0 auto">💈</div>
+    <h2>You're in the queue${c ? `, ${esc(c.name.split(' ')[0])}` : ''}.</h2>
+    <div class="kiosk-ticket">#${c ? c.queueNumber : '—'}</div>
+    <p class="muted">${p ? `Estimated wait about ${formatDuration(p.waitMinutes)} · around ${formatClock(p.start)}`
+                         : 'We will call your number when it is your turn.'}</p>
+    <p class="small muted">${c && c.phone
+      ? 'We will ring you when your turn is close. Feel free to step out.'
+      : 'Please stay nearby — we will call your number out loud.'}</p>
+    <button class="btn primary lg kiosk-back" data-action="kiosk" data-id="reset">Done</button>
+  </div>`;
+  void cfg; void now;
 }
 
-// ----------------------------------------------------------------- render
+// --------------------------------------------------------------- render
+
+const RENDERERS = {
+  queue: pageQueue, checkin: pageCheckin, barbers: pageBarbers,
+  late: pageLate, activity: pageActivity, kiosk: pageKiosk
+};
 
 export function render(ctx) {
-  const { state, cfg, now, view } = ctx;
+  const { state, cfg, now, page } = ctx;
 
   $('#shopName').textContent = cfg.shopName;
   $('#clock').textContent = formatClock(now);
   $('#hoursLabel').textContent = `${formatClock(cfg.openMinute)} – ${formatClock(cfg.closeMinute)}`;
   const open = now >= cfg.openMinute && now < cfg.closeMinute;
-  const badge = $('#openBadge');
-  badge.textContent = open ? 'OPEN' : 'CLOSED';
-  badge.className = `badge ${open ? '' : 'closed'}`;
+  $('#openBadge').textContent = open ? 'OPEN' : 'CLOSED';
+  $('#openBadge').className = `badge ${open ? '' : 'closed'}`;
 
-  $('#viewSwitch').innerHTML =
-    `<button data-view="owner" class="${view === 'owner' ? 'active' : ''}">Shop</button>` +
-    state.barbers.map(b =>
-      `<button data-view="${b.id}" class="${view === b.id ? 'active' : ''}">${esc(b.name)}</button>`).join('');
+  const st = stats(state, cfg, now);
+  const counts = { queue: st.queued, barbers: `${st.activeBarbers}/${st.totalBarbers}`, late: st.late };
+  const isBarberPage = page.startsWith('barber:');
+  $('#nav').innerHTML = PAGES.map(p => {
+    const active = p.id === page || (p.id === 'barbers' && isBarberPage);
+    const c = counts[p.id];
+    return `<button data-action="goto" data-id="${p.id}" class="${active ? 'active' : ''}">${p.label}${
+      c !== undefined ? `<span class="navcount ${p.id === 'late' && st.late ? 'hot' : ''}">${c}</span>` : ''}</button>`;
+  }).join('');
 
-  const ownerOn = view === 'owner';
-  $('#ownerView').hidden = !ownerOn;
-  $('#barberView').hidden = ownerOn;
-
-  if (ownerOn) renderOwner(ctx);
-  else renderBarberView(ctx, view);
+  for (const id of ['queue', 'checkin', 'barbers', 'barber', 'late', 'activity', 'kiosk']) {
+    const el = document.getElementById(`page-${id}`);
+    if (el) el.hidden = true;
+  }
+  if (isBarberPage) {
+    document.getElementById('page-barber').hidden = false;
+    pageBarber(ctx, page.slice('barber:'.length));
+  } else {
+    const el = document.getElementById(`page-${page}`);
+    if (el) el.hidden = false;
+    (RENDERERS[page] || pageQueue)(ctx);
+  }
 }
 
 const MAX_TOASTS = 3;

@@ -14,8 +14,10 @@ import { render, toast, setLogFilter, getLogFilter } from './ui.js';
 const $ = (s) => document.querySelector(s);
 
 let cfg, state, clock, walkInsPerHour = 0;
-let view = 'owner';          // 'owner' or a barber id
-let theme = 'dark';
+let page = 'queue';          // page id, or 'barber:<id>'
+let pick = 'any';            // barber chosen on the Check in page
+let kiosk = { step: 'landing', name: '', phone: '', customerId: null };
+let theme = 'light';
 let dragId = null;           // suspends re-render while a row is being dragged
 
 // ------------------------------------------------------------------- boot
@@ -35,14 +37,14 @@ function boot() {
     state = saved.state;
     clock = SimClock.fromJSON(saved.clock, cfg.openMinute);
     walkInsPerHour = saved.walkInsPerHour || 0;
-    view = saved.view || 'owner';
-    theme = saved.theme || 'dark';
+    page = saved.page || 'queue';
+    theme = saved.theme || 'light';
     ensureSim(state);
   } else {
     freshSimulation();
   }
   clock.setSpeed(clock.speed ?? 1);
-  if (view !== 'owner' && !E.barberById(state, view)) view = 'owner';
+  page = normalisePage(page);
   applyTheme(theme);
   $('#autoWalkins').checked = walkInsPerHour > 0;
   $('#autoServe').checked = cfg.sim.autoServe !== false;
@@ -53,7 +55,7 @@ function boot() {
 }
 
 function persist() {
-  store.save({ cfg, state, clock: clock.toJSON(), walkInsPerHour, view, theme });
+  store.save({ cfg, state, clock: clock.toJSON(), walkInsPerHour, page, theme });
 }
 
 // ------------------------------------------------------------------- loop
@@ -78,12 +80,20 @@ function tickOnce(advanced) {
   }
 
   if (dragId) return;                       // don't rebuild the DOM mid-drag
-  if (view !== 'owner' && !E.barberById(state, view)) view = 'owner';
+  page = normalisePage(page);
   const projection = projectSchedule(state, cfg, now);
-  render({ state, cfg, now, projection, view });
+  render({ state, cfg, now, projection, page, pick, kiosk });
 }
 
 function refresh() { tickOnce(0); persist(); }
+
+function normalisePage(p) {
+  if (p && p.startsWith('barber:')) {
+    return E.barberById(state, p.slice(7)) ? p : 'barbers';
+  }
+  const known = ['queue', 'checkin', 'barbers', 'late', 'activity', 'kiosk'];
+  return known.includes(p) ? p : 'queue';
+}
 
 function buildSpeedButtons() {
   $('#speeds').innerHTML = SPEED_PRESETS.map(p =>
@@ -130,12 +140,39 @@ const actions = {
     E.forceNext(state, cfg, clock.now, id, target.id);
   },
   'barber-status': (id, el) => E.setBarberStatus(state, cfg, clock.now, id, el.dataset.status),
-  'edit': (id) => openEdit(id)
+  'edit': (id) => openEdit(id),
+
+  'goto': (id) => {
+    page = normalisePage(id);
+    if (page !== 'kiosk') resetKiosk();
+    window.scrollTo(0, 0);
+  },
+  'pick-barber': (id) => { pick = id; },
+
+  'kiosk': (id) => {
+    if (id === 'start') kiosk = { step: 'details', name: '', phone: '', customerId: null };
+    else resetKiosk();
+  },
+  'kiosk-barber': (id) => {
+    const check = canAcceptNewCustomer(state, cfg, clock.now);
+    if (!check.ok) { toast(check.reason, 'warn'); return; }
+    const c = E.register(state, cfg, clock.now, {
+      name: kiosk.name, phone: kiosk.phone, preference: id,
+      depositPaid: false
+    });
+    E.logEvent(state, clock.now, 'register',
+      `#${c.queueNumber} checked themselves in at the kiosk`, { customerId: c.id });
+    kiosk = { ...kiosk, step: 'done', customerId: c.id };
+  }
 };
+
+function resetKiosk() {
+  kiosk = { step: 'landing', name: '', phone: '', customerId: null };
+}
 
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-action]');
-  if (el && el.tagName === 'BUTTON') {
+  if (el && el.tagName !== 'SELECT') {
     const fn = actions[el.dataset.action];
     if (fn) { fn(el.dataset.id, el); refresh(); }
     return;
@@ -213,6 +250,16 @@ function autoAdvanceChairs() {
 
 // ----------------------------------------------------------- registration
 
+document.addEventListener('submit', (ev) => {
+  if (ev.target.id !== 'kioskForm') return;
+  ev.preventDefault();
+  const fd = new FormData(ev.target);
+  kiosk = { ...kiosk, step: 'barber',
+            name: String(fd.get('name') || '').trim(),
+            phone: String(fd.get('phone') || '').trim() };
+  refresh();
+});
+
 $('#registerForm').addEventListener('submit', (ev) => {
   ev.preventDefault();
   const fd = new FormData(ev.target);
@@ -236,9 +283,10 @@ $('#registerForm').addEventListener('submit', (ev) => {
     toast('Registered over the capacity limit (logged).', 'warn');
   }
   ev.target.reset();
-  $('#prefSelect').value = 'any';
+  pick = 'any';
+  page = 'queue';
+  toast(`#${c.queueNumber} ${c.name} added to the queue.`);
   refresh();
-  $('#registerForm').querySelector('input[name=name]').focus();
 });
 
 $('#autoServe').addEventListener('change', (ev) => {

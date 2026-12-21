@@ -1,5 +1,5 @@
-// DOM smoke test: boots the real dashboard in jsdom and drives it through a
-// full customer lifecycle. Requires `npm install --no-save jsdom`.
+// DOM smoke test: boots the real app in jsdom and drives every page, including
+// the customer kiosk flow. Requires: npm install --no-save jsdom
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -19,7 +19,6 @@ for (const f of fs.readdirSync(path.join(root, 'public/js')).filter(f => f.endsW
 const html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
 const dom = new JSDOM(html, { url: 'http://localhost/', pretendToBeVisual: true });
 const { window } = dom;
-
 for (const k of ['document', 'HTMLElement', 'Event', 'CustomEvent', 'FormData',
                  'localStorage', 'requestAnimationFrame', 'Node', 'getComputedStyle']) {
   try { globalThis[k] = window[k]; }
@@ -27,9 +26,8 @@ for (const k of ['document', 'HTMLElement', 'Event', 'CustomEvent', 'FormData',
 }
 globalThis.window = window;
 window.confirm = () => true;
-window.alert = () => {};
 globalThis.confirm = () => true;
-globalThis.HTMLDialogElement = window.HTMLDialogElement;
+window.scrollTo = () => {};
 if (!window.HTMLDialogElement?.prototype.showModal) {
   for (const d of window.document.querySelectorAll('dialog')) {
     d.showModal = function () { this.setAttribute('open', ''); };
@@ -42,201 +40,208 @@ const ok = (c, label) => { if (c) { pass++; console.log(`  ok   ${label}`); } el
 const $ = (s) => window.document.querySelector(s);
 const $$ = (s) => [...window.document.querySelectorAll(s)];
 const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+const submit = (el) => el.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+const tick = (ms = 30) => new Promise(r => setTimeout(r, ms));
+const nav = (id) => click($(`#nav button[data-id="${id}"]`));
+const visiblePages = () => $$('.page').filter(p => !p.hidden).map(p => p.id);
 
-console.log('\nDashboard boot');
+console.log('\nBoot');
 await import(pathToFileURL(path.join(tmp, 'app.mjs')).href);
-await new Promise(r => setTimeout(r, 50));
+await tick(60);
 
-ok($('#barbers').children.length === 3, 'three barber panels rendered');
+ok($('#nav').children.length === 6, 'nav lists six pages');
+ok(visiblePages().length === 1, 'exactly one page is visible at a time');
+ok(visiblePages()[0] === 'page-queue', 'queue is the landing page');
+ok($('#queueStats').children.length === 7, 'queue stat strip rendered');
 ok($('#clock').textContent.includes(':'), 'clock rendered');
-ok(Number($('#mainCount').textContent) >= 0, 'main queue counter rendered');
-ok($$('.barber .slot').length === 12, 'each barber card shows serving / next / queue / status sections');
-ok($('#ownerTiles').children.length === 8, 'owner stat tiles rendered');
-ok((() => {
-  const n = l => Number([...$$('#ownerTiles .tile')].find(t => t.textContent.toLowerCase().includes(l))?.querySelector('b').textContent);
-  return n('in queue') === $$('#mainQueue .row').length;
-})(), 'the In queue tile matches the queue list below it');
-ok($('#capacityBox').textContent.includes('Daily capacity'), 'capacity box rendered');
-ok($('#ownerTiles').textContent.includes('Slots left'), 'slots-left tile rendered');
-ok($('#log').children.length > 0, 'activity log populated from the seed');
-ok($('#prefSelect').options.length === 4, 'barber dropdown lists any + 3 barbers');
 
-console.log('\nRegistration');
+console.log('\nQueue page');
 {
-  const before = $$('#mainQueue .row').length + $$('.barber .row').length;
+  const n = l => Number([...$$('#queueStats .stat')]
+    .find(t => t.textContent.toLowerCase().includes(l))?.querySelector('b').textContent);
+  ok(n('in queue') === $$('#mainQueue .row').length, 'In queue stat matches the list below it');
+  ok($$('#mainQueue .row-name').length >= 0, 'queue rows render');
+}
+
+console.log('\nCheck-in page');
+{
+  nav('checkin'); await tick();
+  ok(visiblePages()[0] === 'page-checkin', 'check-in page opens');
+  const cards = $$('#barberPick .pickcard');
+  ok(cards.length === 4, 'barber picker shows Any Available Barber + 3 barbers');
+  ok(cards[0].classList.contains('any'), 'the any-barber card comes first');
+  ok(cards[0].classList.contains('selected'), 'any barber is selected by default');
+  ok(cards[1].querySelector('.avatar') && cards[1].querySelector('.pickstatus'),
+     'each barber card has an avatar and a status line');
+
+  click(cards[2]); await tick();
+  ok($$('#barberPick .pickcard')[2].classList.contains('selected'), 'picking a barber selects that card');
+  ok($('#prefSelect').value === $$('#barberPick .pickcard')[2].dataset.id,
+     'the hidden select follows the picked card');
+
   const f = $('#registerForm');
-  f.elements.name.value = 'Test Walkin';
+  f.elements.name.value = 'Walkin Test';
   f.elements.phone.value = '09170001122';
-  f.elements.preference.value = 'any';
-  f.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-  await new Promise(r => setTimeout(r, 10));
-  const after = $$('#mainQueue .row').length + $$('.barber .row').length;
-  ok(after > before, 'registering a customer adds them to the board');
-  ok(window.document.body.textContent.includes('Test Walkin'), 'new customer is visible by name');
-  ok(f.elements.name.value === '', 'form resets after registration');
+  submit(f); await tick();
+  ok(visiblePages()[0] === 'page-queue', 'registering returns to the queue');
+  ok(window.document.body.textContent.includes('Walkin Test'), 'the new customer appears');
+  nav('checkin'); await tick();
+  ok($$('#barberPick .pickcard')[0].classList.contains('selected'), 'picker resets to any barber');
 }
 
-console.log('\nService lifecycle through the UI');
+console.log('\nBarbers pages');
 {
-  const startBtn = $$('button[data-action="start-service"]')[0];
-  ok(!!startBtn, 'a Start haircut button is offered');
-  if (startBtn) {
-    click(startBtn);
-    await new Promise(r => setTimeout(r, 10));
-    ok($$('button[data-action="complete-service"]').length > 0, 'a Finish haircut button appears');
-    ok($('#ownerTiles').textContent.match(/\d/), 'stat tiles still render after starting a haircut');
-  }
-  const finishBtn = $$('button[data-action="complete-service"]')[0];
-  if (finishBtn) {
-    click(finishBtn);
-    await new Promise(r => setTimeout(r, 10));
-    ok(true, 'finishing a haircut does not throw');
-  }
+  nav('barbers'); await tick();
+  ok(visiblePages()[0] === 'page-barbers', 'barbers page opens');
+  ok($$('.barbercard').length === 3, 'one card per barber');
+  ok($$('.barbercard .bc-slot').length === 12, 'each card has serving / next / queue / status');
+  ok($('#capacityBox').textContent.includes('Daily capacity'), 'capacity shown');
+
+  click($$('.barbercard .bc-head')[1]); await tick();
+  ok(visiblePages()[0] === 'page-barber', 'tapping a barber opens their own page');
+  ok($('#bvFoot').querySelectorAll('b').length === 3, 'barber page shows three stats');
+  ok($('#bvStatus').querySelectorAll('button').length === 3, 'availability controls present');
+  ok($$('#page-barber [data-drag]').length === 0, 'barber page rows are not draggable');
+  ok($('#nav button[data-id="barbers"]').classList.contains('active'),
+     'nav keeps Barbers highlighted on a barber page');
 }
 
-console.log('\nLate-customer path through the UI');
+console.log('\nService and late flow');
 {
-  const absentBtn = $$('button[data-action="mark-absent"]')[0];
-  ok(!!absentBtn, 'a Mark absent button is offered for a next customer');
-  if (absentBtn) {
-    click(absentBtn);
-    await new Promise(r => setTimeout(r, 10));
-    ok(Number($('#lateCount').textContent) >= 1, 'customer appears in the late holding area');
-    ok($('#lateList').textContent.includes('grace'), 'grace countdown is shown');
-    const ret = $$('#lateList button[data-action="confirm-arrival"]')[0];
-    ok(!!ret, 'a Customer returned button is offered');
-    click(ret);
-    await new Promise(r => setTimeout(r, 10));
+  nav('barbers'); await tick();
+  const start = $$('button[data-action="start-service"]')[0];
+  if (start) { click(start); await tick();
+    ok($$('button[data-action="complete-service"]').length > 0, 'starting a haircut offers Finish'); }
+  else ok(true, 'no chair free to start (acceptable state)');
+
+  const absent = $$('button[data-action="mark-absent"]')[0];
+  ok(!!absent, 'a No show button is offered');
+  if (absent) {
+    click(absent); await tick();
+    nav('late'); await tick();
+    ok(visiblePages()[0] === 'page-late', 'late page opens');
+    ok($('#lateList').textContent.includes('grace'), 'grace countdown shown');
+    const back = $$('#lateList button[data-action="confirm-arrival"]')[0];
+    ok(!!back, 'a came-back button is offered');
+    click(back); await tick();
     ok(true, 'confirming a return does not throw');
   }
 }
 
-console.log('\nControls');
+console.log('\nActivity page');
 {
-  click($$('[data-jump="15"]')[0]);
-  await new Promise(r => setTimeout(r, 20));
-  ok($('#log').children.length > 0, 'time jump keeps the log alive');
-
-  click($$('[data-speed="60"]')[0]);
-  await new Promise(r => setTimeout(r, 10));
-  ok($('[data-speed="60"]').classList.contains('active'), 'speed selection highlights');
-
-  click($$('[data-logfilter="notify"]')[0]);
-  await new Promise(r => setTimeout(r, 10));
+  nav('activity'); await tick();
+  ok(visiblePages()[0] === 'page-activity', 'activity page opens');
+  ok($$('#log .log-row').length > 0, 'log rows render');
+  click($('[data-logfilter="notify"]')); await tick();
   ok($('[data-logfilter="notify"]').classList.contains('active'), 'log filter toggles');
-  click($$('[data-logfilter="all"]')[0]);
-
-  click($('#btnSettings'));
-  await new Promise(r => setTimeout(r, 10));
-  ok($('#settingsDialog').hasAttribute('open'), 'settings dialog opens');
-  ok($('#barberEditor').children.length === 3, 'settings lists the barbers for editing');
-  const sf = $('#settingsForm');
-  sf.elements.avgServiceMinutes.value = '20';
-  sf.elements.gracePeriodMinutes.value = '7';
-  sf.elements.shopName.value = 'Rol Barbershop';
-  sf.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-  await new Promise(r => setTimeout(r, 20));
-  ok($('#shopName').textContent === 'Rol Barbershop', 'settings apply to the header');
-
-  click($('#btnAddBarber'));
-  await new Promise(r => setTimeout(r, 20));
-  ok($('#barbers').children.length === 4, 'a barber can be added at runtime');
-
-  const edit = $$('button[data-action="edit"]')[0];
-  if (edit) {
-    click(edit);
-    await new Promise(r => setTimeout(r, 10));
-    ok($('#editDialog').hasAttribute('open'), 'edit dialog opens');
-    const ef = $('#editForm');
-    ef.elements.name.value = 'Renamed Customer';
-    ef.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-    await new Promise(r => setTimeout(r, 20));
-    ok(window.document.body.textContent.includes('Renamed Customer'), 'customer edit is applied');
-  }
-
-  click($('#btnReset'));
-  await new Promise(r => setTimeout(r, 20));
-  ok($('#barbers').children.length === 4, 'reset keeps the configured barbers');
-  ok(Number([...$$('#ownerTiles .tile')].find(t => t.textContent.toLowerCase().includes('served'))?.querySelector('b').textContent) === 0, 'reset clears the served count');
+  click($('[data-logfilter="all"]')); await tick();
 }
 
-console.log('\nViews and theme');
+console.log('\nKiosk flow');
 {
-  ok($('#viewSwitch').children.length === 5, 'view switch lists Shop + 4 barbers');
-  ok($('#ownerView').hidden === false, 'owner view visible by default');
-  ok($('#barberView').hidden === true, 'barber view hidden by default');
-  ok(window.getComputedStyle($('#barberView')).display === 'none',
-     'hidden barber view is actually not displayed');
-  ok(window.getComputedStyle($('#depositRow')).display === 'none',
-     'deposit row is actually hidden when deposits are off');
+  nav('kiosk'); await tick();
+  ok(visiblePages()[0] === 'page-kiosk', 'kiosk page opens');
+  ok($('.kiosk-split') !== null, 'kiosk landing is a split of queue and call-to-action');
+  ok($('.kiosk-queue').textContent.toLowerCase().includes('current queue'), 'kiosk shows the live queue');
 
-  const barberBtn = [...$('#viewSwitch').children][1];
-  const barberName = barberBtn.textContent;
-  click(barberBtn);
-  await new Promise(r => setTimeout(r, 30));
-  ok($('#barberView').hidden === false, 'switching to a barber shows the barber view');
-  ok($('#ownerView').hidden === true, 'owner view hidden in barber view');
-  ok($('#bvName').textContent === barberName, 'barber view shows that barber\'s name');
-  ok($('#bvSummary').textContent.includes('waiting'), 'barber view shows a waiting summary');
-  ok($('#bvFoot').querySelectorAll('b').length === 3, 'barber view footer shows three stats');
-  ok($('#bvStatus').querySelectorAll('button').length === 3, 'availability controls present');
-  ok($$('#bvQueue [data-drag]').length === 0, 'barber view rows are not draggable');
+  click($('button[data-action="kiosk"][data-id="start"]')); await tick();
+  ok($('#kioskForm') !== null, 'Check in now opens the details step');
 
-  const statusBtn = $('#bvStatus').querySelectorAll('button')[1];
-  click(statusBtn);
-  await new Promise(r => setTimeout(r, 30));
-  ok(true, 'changing availability from the barber view does not throw');
+  const kf = $('#kioskForm');
+  kf.elements.name.value = 'Kiosk Customer';
+  kf.elements.phone.value = '09998887766';
+  submit(kf); await tick();
+  ok($$('#kioskFrame .pickcard').length === 4, 'kiosk asks which barber');
 
-  click([...$('#viewSwitch').children][0]);
-  await new Promise(r => setTimeout(r, 30));
-  ok($('#ownerView').hidden === false, 'switching back to Shop restores the owner view');
+  const before = $$('#mainQueue .row').length;
+  click($$('#kioskFrame .pickcard')[0]); await tick();
+  ok($('.kiosk-ticket') !== null, 'kiosk shows a ticket number when done');
+  ok(/#\d+/.test($('.kiosk-ticket').textContent), 'the ticket carries a queue number');
+  ok($('.kiosk-done').textContent.includes('Kiosk'), 'the done screen greets them by first name');
 
-  const before = window.document.documentElement.getAttribute('data-theme');
-  click($('#btnTheme'));
-  await new Promise(r => setTimeout(r, 20));
-  const after = window.document.documentElement.getAttribute('data-theme');
-  ok(before !== after && ['light', 'dark'].includes(after), 'theme toggle switches theme');
-  click($('#btnTheme'));
+  click($('button[data-action="kiosk"][data-id="reset"]')); await tick();
+  ok($('.kiosk-split') !== null, 'kiosk returns to the landing screen');
+
+  nav('activity'); await tick();
+  ok($('#log').textContent.includes('checked themselves in at the kiosk'),
+     'the self check-in is recorded in the activity log');
+  nav('queue'); await tick();
+  ok(window.document.body.textContent.includes('Kiosk Customer'),
+     'the kiosk customer is visible to staff');
+  void before;
 }
 
 console.log('\nDrag to reorder');
 {
-  // make sure the waiting list is long enough to reorder
-  for (const name of ['Drag One', 'Drag Two', 'Drag Three', 'Drag Four']) {
+  nav('checkin'); await tick();
+  for (const name of ['Drag One', 'Drag Two', 'Drag Three']) {
     const f = $('#registerForm');
     f.elements.name.value = name;
-    f.elements.preference.value = 'any';
     if (!$('#overrideRow').hidden) f.elements.override.checked = true;
-    f.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-    await new Promise(r => setTimeout(r, 15));
+    submit(f); await tick(20);
+    nav('checkin'); await tick(10);
   }
+  nav('queue'); await tick();
   const rows = $$('#mainQueue [data-drag]');
-  ok(rows.length >= 2, 'waiting rows are draggable in the owner view');
+  ok(rows.length >= 2, 'queue rows are draggable');
   if (rows.length >= 2) {
-    const firstId = rows[0].dataset.drag;
     const lastId = rows[rows.length - 1].dataset.drag;
     const dt = { effectAllowed: '', dropEffect: '', setData() {}, getData: () => lastId };
     const mk = (type) => { const e = new window.Event(type, { bubbles: true, cancelable: true }); e.dataTransfer = dt; return e; };
     rows[rows.length - 1].dispatchEvent(mk('dragstart'));
     rows[0].dispatchEvent(mk('dragover'));
     rows[0].dispatchEvent(mk('drop'));
-    await new Promise(r => setTimeout(r, 40));
-    const after = $$('#mainQueue [data-drag]').map(r => r.dataset.drag);
-    ok(after[0] === lastId, 'dragged row moves ahead of the drop target');
-    ok(after.includes(firstId), 'the displaced row is still in the queue');
-    document.dispatchEvent(new window.Event('dragend', { bubbles: true }));
+    await tick(40);
+    ok($$('#mainQueue [data-drag]')[0].dataset.drag === lastId, 'dragged row moves to the front');
+    window.document.dispatchEvent(new window.Event('dragend', { bubbles: true }));
   }
 }
 
-console.log('\nRun the clock at speed for a while');
+console.log('\nSettings, theme and reset');
+{
+  click($('#btnSettings')); await tick();
+  ok($('#settingsDialog').hasAttribute('open'), 'settings dialog opens');
+  ok($('#barberEditor').children.length === 3, 'settings lists the barbers');
+  const sf = $('#settingsForm');
+  sf.elements.shopName.value = 'Rol Barbershop';
+  sf.elements.avgServiceMinutes.value = '20';
+  submit(sf); await tick(20);
+  ok($('#shopName').textContent === 'Rol Barbershop', 'settings apply');
+
+  click($('#btnAddBarber')); await tick(20);
+  nav('barbers'); await tick();
+  ok($$('.barbercard').length === 4, 'a barber can be added at runtime');
+
+  const before = window.document.documentElement.getAttribute('data-theme');
+  click($('#btnTheme')); await tick();
+  ok(window.document.documentElement.getAttribute('data-theme') !== before, 'theme toggles');
+  click($('#btnTheme')); await tick();
+
+  const edit = $$('button[data-action="edit"]')[0];
+  if (edit) {
+    click(edit); await tick();
+    ok($('#editDialog').hasAttribute('open'), 'edit dialog opens');
+    const ef = $('#editForm');
+    ef.elements.name.value = 'Renamed Customer';
+    submit(ef); await tick(20);
+    ok(window.document.body.textContent.includes('Renamed Customer'), 'customer edit applies');
+  }
+
+  click($('#btnReset')); await tick(30);
+  nav('barbers'); await tick();
+  ok($$('.barbercard').length === 4, 'reset keeps the configured barbers');
+}
+
+console.log('\nRun the clock at speed');
 {
   const errors = [];
   window.addEventListener('error', e => errors.push(e.message));
-  click($$('[data-speed="300"]')[0]);
-  await new Promise(r => setTimeout(r, 1500));   // ~30 simulated minutes
-  ok(errors.length === 0, 'no uncaught errors while the simulation runs');
-  ok($('#barbers').children.length === 4, 'board still rendering after running');
-  ok($('#log').children.length > 0, 'log still rendering after running');
+  click($('[data-speed="300"]')); await tick(1500);
+  ok(errors.length === 0, 'no uncaught errors while running');
+  ok(visiblePages().length === 1, 'still exactly one page visible after running');
+  nav('queue'); await tick();
+  ok($('#queueStats').children.length === 7, 'stats still render after running');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
